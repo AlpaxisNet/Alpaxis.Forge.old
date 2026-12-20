@@ -38,11 +38,23 @@ public sealed class AssetCatalog(IAssetSource data)
 	/// <summary>The time source, replaceable for tests.</summary>
 	public Func<DateTime> Clock { get; set; } = () => DateTime.UtcNow;
 
-	/// <summary>Reads a file of the program's data, or null.</summary>
-	public byte[]? Read(string name) => data.Read(Normalize(name));
+	/// <summary>Reads a file of the program's data, else the workspace file of that name, or null.</summary>
+	public byte[]? Read(string name) => data.Read(Normalize(name)) ?? ReadWorkspace(name);
 
-	/// <summary>Lists the files of a data folder.</summary>
-	public IReadOnlyList<string> ListFiles(string folder) => data.ListFiles(Normalize(folder));
+	/// <summary>Lists the files of a data folder and of the workspace folders with that path.</summary>
+	public IReadOnlyList<string> ListFiles(string folder)
+	{
+		folder = Normalize(folder).TrimEnd('/');
+		var suffix = "/" + folder;
+		var found = data.ListFiles(folder).ToList();
+		foreach (var file in WorkspaceFiles())
+		{
+			var parent = Path.GetDirectoryName(file)?.Replace('\\', '/') ?? "";
+			if (folder != "" && parent.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+				found.Add(folder + "/" + Path.GetFileName(file));
+		}
+		return [.. found.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal)];
+	}
 
 	/// <summary>Lists the image files of a data folder.</summary>
 	public List<string> ListImages(string folder) => [.. ListFiles(folder).Where(file => Path.GetExtension(file).ToLowerInvariant() is ".png" or ".gif" or ".jpg" or ".jpeg" or ".bmp").Order(StringComparer.Ordinal)];
@@ -179,7 +191,7 @@ public sealed class AssetCatalog(IAssetSource data)
 			if (_gifs.TryGetValue(name, out var cached))
 				return cached;
 		}
-		var bytes = data.Read(name);
+		var bytes = data.Read(name) ?? ReadWorkspace(name);
 		var frames = bytes is null ? [] : ImageCodec.DecodeAnimation(bytes);
 		foreach (var (frame, _) in frames)
 			frame.Retained = true;

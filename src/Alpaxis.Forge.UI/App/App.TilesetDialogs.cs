@@ -103,7 +103,7 @@ public sealed partial class ForgeEditor
 		var name = level.TilesetName;
 		if (Array.IndexOf(BundledTilesets, name) >= 0)
 		{
-			_status = name + " ships with the app";
+			_status = name + " comes from the working directory";
 			return;
 		}
 		SetTileset(name, null);
