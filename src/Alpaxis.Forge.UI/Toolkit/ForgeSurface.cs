@@ -143,7 +143,7 @@ public class ForgeSurface : Control
 		{
 			_keys.PostKey(new KeyEventData(name, true, modifiers));
 			RequestFrame();
-			e.Handled = true;
+			e.Handled = (modifiers & (KeyModifiers.Ctrl | KeyModifiers.Alt)) != 0 || !(name.Length == 1 || name == KeyNames.Space);
 		}
 	}
 

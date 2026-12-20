@@ -348,7 +348,8 @@ public sealed partial class ForgeEditor
 		"Silkscreen" => "Silkscreen",
 		"Tempus Sans ITC" => "TempusSansITC",
 		"Monospace" => "monospace",
-		_ => "chevyray",
+		null or "" => "chevyray",
+		_ => name,
 	};
 
 	/// <summary>Chooses the interface font; a size below 8 keeps the current one.</summary>

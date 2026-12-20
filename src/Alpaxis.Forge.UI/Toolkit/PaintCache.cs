@@ -119,7 +119,7 @@ public sealed class PaintCache
 	{
 		if (Aliases.TryGetValue(alias.ToLowerInvariant(), out var entry))
 			return new Typeface(new FontFamily(FontCollection + "#" + entry.Family), FontStyle.Normal, entry.Weight);
-		return new Typeface(FontFamily.Default);
+		return new Typeface(alias.Length > 0 ? new FontFamily(alias) : FontFamily.Default);
 	}
 
 	private readonly record struct LayoutKey(string Text, FontSpec Font, Rgba Color, int MaxWidth, TextAlign Align);
