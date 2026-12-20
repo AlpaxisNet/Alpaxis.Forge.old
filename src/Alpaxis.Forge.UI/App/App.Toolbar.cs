@@ -49,14 +49,6 @@ public sealed partial class ForgeEditor
 			CloseModals();
 			OpenNativeFile();
 		}
-		if (AddButton("openDefault", "book", "Open Default", false))
-		{
-			CloseModals();
-			ShowDefaults = true;
-			DefaultTab = 1;
-			if (Active >= 0 && Active < Docs.Count && Docs[Active].Kind == DocKind.Gani)
-				DefaultTab = 0;
-		}
 		if (AddButton("save", "save", "Save (Ctrl+S)", false))
 			SaveActive();
 		if (AddButton("saveAs", "save-as", "Save As", false))

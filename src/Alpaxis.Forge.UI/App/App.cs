@@ -265,11 +265,8 @@ public sealed partial class ForgeEditor : IThemedScreen
 			level.CenterView(900, 620);
 			AddLevelTab(level);
 		}
-		if (c.Button(Bs("emptyOpen"), RectI.From(box.Max.X - 30 - width, box.Min.Y + 90, box.Max.X - 30, box.Min.Y + 90 + height), "Open Default", new ButtonOptions { Kind = ButtonKind.Dialog }))
-		{
-			ShowDefaults = true;
-			DefaultTab = 1;
-		}
+		if (c.Button(Bs("emptyOpen"), RectI.From(box.Max.X - 30 - width, box.Min.Y + 90, box.Max.X - 30, box.Min.Y + 90 + height), "Open File", new ButtonOptions { Kind = ButtonKind.Dialog }))
+			OpenNativeFile();
 	}
 
 	/// <summary>The rectangle of a size centred in another, no larger than the other less 20 pixels each way.</summary>
