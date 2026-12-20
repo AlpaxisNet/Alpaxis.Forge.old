@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>Alpaxis.Forge.Plugin</AssemblyName>
+    <RootNamespace>Alpaxis.Forge.Plugin</RootNamespace>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <IsAotCompatible>false</IsAotCompatible>
+    <OutputPath>$(MSBuildThisFileDirectory)..\..\bin\plugin\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <GenerateRuntimeConfigurationFiles>false</GenerateRuntimeConfigurationFiles>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <AllowedReferenceRelatedFileExtensions>.none</AllowedReferenceRelatedFileExtensions>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.3.23" ExcludeAssets="runtime" />
+    <Reference Include="RemoteControl.Plugins" HintPath="..\..\lib\RemoteControl.Plugins.dll" Private="false" />
+    <ProjectReference Include="..\Alpaxis.Forge.UI\Alpaxis.Forge.UI.csproj" Private="false" />
+    <ProjectReference Include="..\Alpaxis.Forge.Core\Alpaxis.Forge.Core.csproj" Private="false" />
+    <ProjectReference Include="..\Alpaxis.Forge.Mcp\Alpaxis.Forge.Mcp.csproj" Private="false" />
+    <ProjectReference Include="..\Alpaxis.Forge.Assets\Alpaxis.Forge.Assets.csproj" Private="false" />
+    <Compile Include="..\Alpaxis.Forge.Desktop\DesktopHost.cs" />
+    <Compile Include="..\Alpaxis.Forge.Desktop\Updater.cs" />
+    <Compile Include="..\Alpaxis.Forge.Desktop\WindowFrame.cs" />
+    <None Include="extension.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="EmbedForgeAssemblies" BeforeTargets="AssignTargetPaths" DependsOnTargets="ResolveReferences">
+    <ItemGroup>
+      <EmbeddedResource Include="@(ReferencePath)" Condition="$([System.String]::Copy('%(Filename)').StartsWith('Alpaxis.Forge.')) Or $([System.String]::Copy('%(Filename)').StartsWith('Stb'))" LogicalName="embedded/%(Filename).dll" />
+    </ItemGroup>
+  </Target>
+</Project>
