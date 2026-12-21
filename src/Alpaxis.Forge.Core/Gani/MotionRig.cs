@@ -14,7 +14,8 @@ public readonly record struct PosePoint(double X, double Y, double Score);
 /// <param name="MoveBody">Whether the whole body follows the person's movement.</param>
 /// <param name="Mirror">Whether the left direction shows the mirrored picture.</param>
 /// <param name="Loop">Whether the animation repeats.</param>
-public sealed record MotionOptions(bool MoveBody, bool Mirror, bool Loop);
+/// <param name="Turn">Whether linked sprites face the way the person faces; otherwise each direction keeps its own facing.</param>
+public sealed record MotionOptions(bool MoveBody, bool Mirror, bool Loop, bool Turn);
 
 /// <summary>Cuts a still character picture into body parts at its joints and moves them like a person in a video.</summary>
 public sealed class MotionRig
@@ -146,9 +147,7 @@ public sealed class MotionRig
 	/// <param name="options">What the animation does.</param>
 	public Animation Animate(IReadOnlyList<PosePoint[]> poses, string sheet, MotionOptions options)
 	{
-		var seen = poses.Count(pose => pose[5].Score >= Sure && pose[6].Score >= Sure);
-		if (seen < Math.Max(1, poses.Count / 10))
-			throw new InvalidOperationException("No person was found in this part of the video.");
+		RequirePerson(poses);
 		var turns = new int[PartNames.Length][];
 		for (var part = 0; part < Torso; part++)
 		{
@@ -191,7 +190,20 @@ public sealed class MotionRig
 		return animation;
 	}
 
-	private static bool Same(Frame first, Frame second) => first.Dirs.Zip(second.Dirs).All(pair => pair.First.Zip(pair.Second).All(pieces => (pieces.First.SpriteIndex, pieces.First.XOffset, pieces.First.YOffset) == (pieces.Second.SpriteIndex, pieces.Second.XOffset, pieces.Second.YOffset)));
+	internal static void RequirePerson(IReadOnlyList<PosePoint[]> poses)
+	{
+		if (poses.Count(pose => pose[5].Score >= Sure && pose[6].Score >= Sure) < Math.Max(1, poses.Count / 10))
+			throw new InvalidOperationException("No person was found in this part of the video.");
+	}
+
+	/// <summary>The usual distance from the person's neck to the hips.</summary>
+	internal static double TorsoLength(IReadOnlyList<PosePoint[]> poses)
+	{
+		var lengths = poses.Select(pose => (Neck: Between(pose[5], pose[6]), Hip: Between(pose[11], pose[12]))).Where(pair => pair.Neck.Score >= Sure && pair.Hip.Score >= Sure).Select(pair => Length((pair.Neck.X, pair.Neck.Y), (pair.Hip.X, pair.Hip.Y))).Order().ToArray();
+		return lengths.Length == 0 ? 1 : Math.Max(1, lengths[lengths.Length / 2]);
+	}
+
+	internal static bool Same(Frame first, Frame second) => first.Dirs.Zip(second.Dirs).All(pair => pair.First.Zip(pair.Second).All(pieces => (pieces.First.SpriteIndex, pieces.First.XOffset, pieces.First.YOffset) == (pieces.Second.SpriteIndex, pieces.Second.XOffset, pieces.Second.YOffset)));
 
 	private (double X, double Y)[] Spots(int[][] turns, int index)
 	{
@@ -212,10 +224,7 @@ public sealed class MotionRig
 	private (double[] X, double[] Y) Moves(IReadOnlyList<PosePoint[]> poses)
 	{
 		var hips = poses.Select(pose => Between(pose[11], pose[12])).ToArray();
-		var lengths = poses.Select((pose, index) => (Neck: Between(pose[5], pose[6]), Hip: hips[index])).Where(pair => pair.Neck.Score >= Sure && pair.Hip.Score >= Sure).Select(pair => Length((pair.Neck.X, pair.Neck.Y), (pair.Hip.X, pair.Hip.Y))).Order().ToArray();
-		if (lengths.Length == 0)
-			return (new double[poses.Count], new double[poses.Count]);
-		var scale = Length((_hip.X, _hip.Y), (_neck.X, _neck.Y)) / Math.Max(1, lengths[lengths.Length / 2]);
+		var scale = Length((_hip.X, _hip.Y), (_neck.X, _neck.Y)) / TorsoLength(poses);
 		double[] Along(Func<PosePoint, double> value)
 		{
 			var line = Smooth(Fill([.. hips.Select(hip => hip.Score >= Sure ? value(hip) : (double?)null)], 0));
@@ -225,9 +234,9 @@ public sealed class MotionRig
 		return (Along(hip => hip.X), Along(hip => hip.Y));
 	}
 
-	private static int[] Steps(IReadOnlyList<PosePoint[]> poses, Func<PosePoint[], double?> angle, double rest)
+	internal static int[] Steps(IReadOnlyList<PosePoint[]> poses, Func<PosePoint[], double?> angle, double rest, double? unseen = null)
 	{
-		var line = Fill([.. poses.Select(angle)], rest);
+		var line = Fill([.. poses.Select(angle)], unseen ?? rest);
 		for (var index = 1; index < line.Length; index++)
 			line[index] = line[index - 1] + Math.IEEERemainder(line[index] - line[index - 1], 360);
 		line = Smooth(line);
@@ -240,7 +249,7 @@ public sealed class MotionRig
 		return [.. steps.Select(Wrap)];
 	}
 
-	private static double[] Fill(double?[] values, double fallback)
+	internal static double[] Fill(double?[] values, double fallback)
 	{
 		var known = Enumerable.Range(0, values.Length).Where(index => values[index] is not null).ToArray();
 		var line = new double[values.Length];
@@ -255,7 +264,7 @@ public sealed class MotionRig
 		return line;
 	}
 
-	private static double[] Smooth(double[] line)
+	internal static double[] Smooth(double[] line)
 	{
 		var smooth = new double[line.Length];
 		for (var index = 0; index < line.Length; index++)
@@ -299,11 +308,11 @@ public sealed class MotionRig
 
 	private static PosePoint Between(PosePoint first, PosePoint second) => new((first.X + second.X) / 2, (first.Y + second.Y) / 2, Math.Min(first.Score, second.Score));
 
-	private static double? Angle(PosePoint from, PosePoint to) => from.Score >= Sure && to.Score >= Sure ? Direction((from.X, from.Y), (to.X, to.Y)) : null;
+	internal static double? Angle(PosePoint from, PosePoint to) => from.Score >= Sure && to.Score >= Sure ? Direction((from.X, from.Y), (to.X, to.Y)) : null;
 
 	private static double Direction((double X, double Y) from, (double X, double Y) to) => Math.Atan2(to.Y - from.Y, to.X - from.X) * 180 / Math.PI;
 
-	private static double Length((double X, double Y) from, (double X, double Y) to) => Math.Sqrt((to.X - from.X) * (to.X - from.X) + (to.Y - from.Y) * (to.Y - from.Y));
+	internal static double Length((double X, double Y) from, (double X, double Y) to) => Math.Sqrt((to.X - from.X) * (to.X - from.X) + (to.Y - from.Y) * (to.Y - from.Y));
 
 	private static double SegmentDistance(double x, double y, (double X, double Y) from, (double X, double Y) to)
 	{

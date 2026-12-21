@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using Alpaxis.Forge.Imaging;
 using Alpaxis.Forge.Text;
 using Alpaxis.Forge.Theme;
@@ -25,6 +26,7 @@ public sealed class AssetCatalog(IAssetSource data)
 	private string _workspace = "";
 	private Dictionary<string, string>? _workspaceIndex;
 	private List<string> _workspaceFiles = [];
+	private bool _cacheRead;
 
 	/// <summary>The folder whose files are searched by name when the program's data has none; empty for none.</summary>
 	public string Workspace
@@ -35,6 +37,9 @@ public sealed class AssetCatalog(IAssetSource data)
 				return _workspace;
 		}
 	}
+
+	/// <summary>Where the list of the workspace files is kept between runs; null keeps none.</summary>
+	public FileNameCache? Cache { get; set; }
 
 	/// <summary>The time source, replaceable for tests.</summary>
 	public Func<DateTime> Clock { get; set; } = () => DateTime.UtcNow;
@@ -334,13 +339,60 @@ public sealed class AssetCatalog(IAssetSource data)
 	{
 		if (_workspaceIndex is not null)
 			return;
+		var kept = _cacheRead ? null : Cache?.Load(_workspace);
+		_cacheRead = true;
+		UseWorkspaceFiles(kept is { Count: > 0 } ? [.. kept.Select(entry => entry.File)] : ScanFolder(_workspace));
+		if (Cache is { } cache && Directory.Exists(_workspace))
+			new Thread(() => RefreshCache(cache, _workspace, _workspaceFiles, kept is { Count: > 0 })) { IsBackground = true, Priority = ThreadPriority.BelowNormal }.Start();
+	}
+
+	private void UseWorkspaceFiles(List<string> files)
+	{
+		_workspaceFiles = files;
 		_workspaceIndex = [];
-		_workspaceFiles = [];
-		if (!Directory.Exists(_workspace))
+		foreach (var file in files)
+			_workspaceIndex.TryAdd(Path.GetFileName(file).ToLowerInvariant(), file);
+	}
+
+	/// <summary>Looks at the folder again when its list came from the cache, then writes the cache.</summary>
+	private void RefreshCache(FileNameCache cache, string folder, List<string> files, bool scan)
+	{
+		bool Current()
+		{
+			lock (_lock)
+				return _workspaceFiles == files;
+		}
+		try
+		{
+			if (scan)
+			{
+				var found = ScanFolder(folder);
+				lock (_lock)
+				{
+					if (_workspaceFiles != files)
+						return;
+					UseWorkspaceFiles(found);
+				}
+				if (!found.SequenceEqual(files))
+					ForgetImages("");
+				files = found;
+			}
+			cache.Save(folder, files, Current);
+		}
+		catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+		{
 			return;
+		}
+	}
+
+	private static List<string> ScanFolder(string root)
+	{
+		var files = new List<string>();
+		if (!Directory.Exists(root))
+			return files;
 		var pending = new Stack<string>();
-		pending.Push(_workspace);
-		while (pending.Count > 0 && _workspaceFiles.Count < WorkspaceLimit)
+		pending.Push(root);
+		while (pending.Count > 0 && files.Count < WorkspaceLimit)
 		{
 			var folder = pending.Pop();
 			foreach (var entry in Directory.EnumerateFileSystemEntries(folder).Order(StringComparer.Ordinal))
@@ -351,12 +403,11 @@ public sealed class AssetCatalog(IAssetSource data)
 						pending.Push(entry);
 					continue;
 				}
-				if (_workspaceFiles.Count >= WorkspaceLimit)
+				if (files.Count >= WorkspaceLimit)
 					break;
-				_workspaceFiles.Add(entry);
-				var key = Path.GetFileName(entry).ToLowerInvariant();
-				_workspaceIndex.TryAdd(key, entry);
+				files.Add(entry);
 			}
 		}
+		return files;
 	}
 }

@@ -37,6 +37,8 @@ public sealed partial class ForgeEditor : IThemedScreen
 		Host = host;
 		Storage = storage;
 		Assets = assets;
+		if (host.SettingsFolder != "")
+			assets.Cache = new FileNameCache(System.IO.Path.Combine(host.SettingsFolder, FileNameStore));
 		Art = new LevelArt(assets);
 		_tabBar.DragFrom = -1;
 		ApplyDefaultSettings();

@@ -284,6 +284,7 @@ public sealed class KeybindRow
 public sealed partial class ForgeEditor
 {
 	private const string SettingsStore = "settings.json";
+	private const string FileNameStore = "FILENAMECACHE.txt";
 
 	/// <summary>The animation editor shortcuts.</summary>
 	public List<KeybindRow> Keybinds { get; } =

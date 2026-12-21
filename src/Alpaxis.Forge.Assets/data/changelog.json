@@ -20,6 +20,8 @@
       "GS1 scripts can place and control baddies with putcomp, removecompus and compus[], and more GS1 commands and values work",
       "New ganis start with four directions, and Split View offers to add them to a gani that has one",
       "Open Default is back in the toolbar and lists every gani and level in your working directory, with a filter",
+      "Import Motion links the sprites of a gani to the limbs, one set for each direction: pick any sprite or cut your own from the picture, then turn, move and layer it while the preview plays. Auto Cut stays as the other way",
+      "The list of files in your working directory is kept in FILENAMECACHE.txt in the settings folder, so Forge starts without searching the folder first",
       "The Built-In Objects icons are larger, and Character has its icon back"
     ]
   },
