@@ -250,7 +250,7 @@ public sealed partial class ForgeEditor
 			case DocKind.Particle:
 				return Assets.Image("icons/particleemu.png");
 			case DocKind.Motion:
-				return Assets.IconTinted("user", 32, new Rgba(224, 224, 224));
+				return Assets.Image("icons/motion.png");
 			case DocKind.Beautify or DocKind.Script:
 				return Assets.IconTinted("code", 32, new Rgba(224, 224, 224));
 		}

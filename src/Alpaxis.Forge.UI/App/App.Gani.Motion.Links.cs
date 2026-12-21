@@ -18,6 +18,7 @@ public sealed partial class ForgeEditor
 	private bool _motionCutting;
 	private PointI? _motionCutFrom;
 	private int _motionScroll;
+	private int _motionLimbScroll;
 	private (int From, IReadOnlyList<LimbChange> Links)? _motionCopied;
 
 	/// <summary>The limbs of one facing, the sprites that can be linked to them, and the controls of the chosen limb.</summary>
@@ -59,6 +60,8 @@ public sealed partial class ForgeEditor
 			if (Press("motionFollow", "Follow", 56, "The limb moves with the person; off keeps it as drawn", link.Follows))
 				link = link with { Follows = !link.Follows };
 		}
+		if (_motionLimb is Limb.Sitting or Limb.Lying && Press("motionArms", "Arms", 50, "Draw the linked arms too; off when the sprite has its own", link.Follows))
+			link = link with { Follows = !link.Follows };
 		(x, y) = (grid.Min.X, y + line + c.Dp(4));
 		if (Press("motionReset", "Reset", 50, "Link the limb as at the start and take away its changes") && !_motionBusy)
 		{
@@ -99,19 +102,24 @@ public sealed partial class ForgeEditor
 		c.Fill(list, c.Th.PanelDark);
 		c.Stroke(list, 1, c.Th.Border);
 		c.MarkRect("motionLimbs", list);
-		var high = Math.Max(1, list.Dy / SpriteRig.Names.Length);
-		for (var limb = 0; limb < SpriteRig.Names.Length; limb++)
+		var high = Math.Max(c.Dp(18), list.Dy / SpriteRig.Names.Length);
+		var info = Area("motionLimbs").Update(c.Frame, list, PointerCursor.Pointer);
+		_motionLimbScroll = Math.Clamp(_motionLimbScroll + info.Scroll.Y, 0, Math.Max(0, high * SpriteRig.Names.Length - list.Dy));
+		if (info.Clicked && (info.Position.Y + _motionLimbScroll) / high is var picked && picked < SpriteRig.Names.Length)
+			(_motionLimb, _motionScroll) = ((Limb)picked, _motionCutting ? 0 : _motionScroll);
+		c.WithClip(list, () =>
 		{
-			var item = RectI.From(list.Min.X + 1, list.Min.Y + limb * high, list.Max.X - 1, list.Min.Y + (limb + 1) * high);
-			if (Area("motionLimb:" + limb).Update(c.Frame, item, PointerCursor.Pointer).Clicked)
-				(_motionLimb, _motionScroll) = ((Limb)limb, _motionCutting ? 0 : _motionScroll);
-			if (_motionLimb == (Limb)limb)
-				c.Fill(item, c.Th.PanelRaised);
-			var sprite = rig.Source.Sprites.GetValueOrDefault(rig[_motionFacing, (Limb)limb].Sprite);
-			c.TextMid(RectI.From(item.Min.X + c.Dp(6), item.Min.Y, item.Max.X - high, item.Max.Y), SpriteRig.Names[limb], c.Metrics.SmallSize, sprite is null ? c.Th.TextDim : c.Th.Text, TextAlign.Start);
-			if (sprite is not null)
-				DrawMotionSprite(c, rig.Source, sprite, RectI.From(item.Max.X - high - c.Dp(2), item.Min.Y + 1, item.Max.X - c.Dp(2), item.Max.Y - 1));
-		}
+			for (var limb = 0; limb < SpriteRig.Names.Length; limb++)
+			{
+				var item = RectI.From(list.Min.X + 1, list.Min.Y + limb * high - _motionLimbScroll, list.Max.X - 1, list.Min.Y + (limb + 1) * high - _motionLimbScroll);
+				if (_motionLimb == (Limb)limb)
+					c.Fill(item, c.Th.PanelRaised);
+				var sprite = rig.Source.Sprites.GetValueOrDefault(rig[_motionFacing, (Limb)limb].Sprite);
+				c.TextMid(RectI.From(item.Min.X + c.Dp(6), item.Min.Y, item.Max.X - high, item.Max.Y), SpriteRig.Names[limb], c.Metrics.SmallSize, sprite is null ? c.Th.TextDim : c.Th.Text, TextAlign.Start);
+				if (sprite is not null)
+					DrawMotionSprite(c, rig.Source, sprite, RectI.From(item.Max.X - high - c.Dp(2), item.Min.Y + 1, item.Max.X - c.Dp(2), item.Max.Y - 1));
+			}
+		});
 	}
 
 	private void ScrollMotion(int by, int content, int shown) => _motionScroll = Math.Clamp(_motionScroll + by, 0, Math.Max(0, content - shown));

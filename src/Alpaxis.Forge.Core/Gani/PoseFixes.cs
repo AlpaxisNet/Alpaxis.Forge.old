@@ -24,6 +24,13 @@ public static class PoseFixes
 		return [.. Enumerable.Range(0, count).Select(_ => places.Select(place => new PosePoint(place.X, place.Y, 1)).ToArray())];
 	}
 
+	/// <summary>The pose seen in a mirror: left and right change places and the hips stay where they are.</summary>
+	public static PosePoint[] Flipped(PosePoint[] pose)
+	{
+		var middle = pose[11].X + pose[12].X;
+		return [.. pose.Select((_, number) => pose[number == 0 ? 0 : number % 2 == 1 ? number + 1 : number - 1] is var other ? other with { X = middle - other.X } : default)];
+	}
+
 	/// <summary>The points that move along when a point of a posed person is moved.</summary>
 	public static int[] Carried(int point) => point switch { < 5 => [0, 1, 2, 3, 4], 5 or 6 => [.. Enumerable.Range(0, 11)], 7 or 8 => [point, point + 2], 11 or 12 => [.. Enumerable.Range(0, 13)], 13 or 14 => [point, point + 2], _ => [point] };
 

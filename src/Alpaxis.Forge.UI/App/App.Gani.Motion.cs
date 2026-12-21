@@ -73,6 +73,7 @@ public sealed partial class ForgeEditor
 	private const string MotionSheet = "_parts.png";
 	private const string MotionPreview = "forge-motion-preview.png";
 	private const string MotionSetupExtension = ".motion";
+	private const string MotionRigExtension = ".rig";
 	private const int MotionPictureLimit = 300;
 	private const int MotionUndoLimit = 100;
 	private const int MotionPoints = 17;
@@ -102,6 +103,7 @@ public sealed partial class ForgeEditor
 	private readonly List<MotionState> _motionUndo = [];
 	private readonly List<MotionState> _motionRedo = [];
 	private byte[]? _motionStored;
+	private PosePoint[]? _motionPoseCopy;
 
 	private void OpenMotion()
 	{
@@ -280,7 +282,7 @@ public sealed partial class ForgeEditor
 	private async Task MotionPathAsync(IMotionHost host, string path)
 	{
 		var extension = GoPath.Ext(path).ToLowerInvariant();
-		if (extension is not (MotionSetupExtension or ".gani" or ".png" or ".jpg" or ".jpeg" or ".bmp" or ".gif"))
+		if (extension is not (MotionSetupExtension or MotionRigExtension or ".gani" or ".png" or ".jpg" or ".jpeg" or ".bmp" or ".gif"))
 		{
 			await MotionVideoAsync(host, path).ConfigureAwait(true);
 			return;
@@ -294,6 +296,13 @@ public sealed partial class ForgeEditor
 				KeepMotion();
 				if (!UseMotionSetup(data))
 					throw new InvalidOperationException("This file is not a motion setup.");
+				return;
+			}
+			if (extension == MotionRigExtension)
+			{
+				KeepMotion();
+				if (!UseMotionRig(data))
+					throw new InvalidOperationException("This file is not a rig.");
 				return;
 			}
 			if (extension == ".gani")
@@ -336,6 +345,24 @@ public sealed partial class ForgeEditor
 		}).ConfigureAwait(true);
 		if (_motionVideo == path)
 			await MotionReadAsync(host).ConfigureAwait(true);
+	}
+
+	private void CopyMotionPose()
+	{
+		if (_motionPose < _motionPoses.Count)
+			_motionPoseCopy = [.. _motionPoses[_motionPose]];
+	}
+
+	/// <summary>Puts every known point of a pose in its place at this step.</summary>
+	private void PasteMotionPose(PosePoint[]? pose)
+	{
+		if (pose is null || _motionBusy || _motionPoses.Count == 0)
+			return;
+		KeepMotion();
+		_motionPlaying = false;
+		_motionFixes.RemoveAll(fix => fix.At == _motionPose);
+		_motionFixes.AddRange(pose.Select((point, number) => (point, number)).Where(entry => entry.point.Score >= MotionRig.Sure).Select(entry => new PoseFix(_motionPose, entry.number, entry.point.X, entry.point.Y)));
+		BuildMotion();
 	}
 
 	private double MotionSeconds(string id) => double.TryParse(Input(id).Text.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && double.IsFinite(value) ? value : -1;
@@ -423,15 +450,8 @@ public sealed partial class ForgeEditor
 		Input("motionStart").SetText(setup.Start);
 		Input("motionSpan").SetText(setup.Span);
 		_motionReadFrom = Math.Max(0, MotionSeconds("motionStart"));
-		if (setup.Image is { } picture && ImageCodec.Decode(picture) is { } image)
-		{
-			UseMotionImage(image);
-			if (setup.Joints.Length == _motionJoints.Length * 2)
-				_motionJoints = [.. setup.Joints.Chunk(2).Select(joint => (joint[0], joint[1]))];
-		}
-		if (setup.Gani is { } gani)
-			_motionSprites = new SpriteRig(Animation.Parse(gani), GaniRenderer) { Links = setup.Links };
-		(_motionName, _motionLinked, _motionFixes, _motionOptions, _motionRig) = (setup.Name, setup.Linked && _motionSprites is not null, setup.Fixes, setup.Options, null);
+		UseMotionCharacter(setup);
+		(_motionFixes, _motionOptions) = (setup.Fixes, setup.Options);
 		(_motionSounds, _motionPicks, _motionReread) = (setup.Sounds, setup.Picks, _motionVideo != "");
 		BuildMotion();
 		return true;
@@ -440,6 +460,51 @@ public sealed partial class ForgeEditor
 	private static string MotionStem(string file) => GoPath.Base(file)[..^GoPath.Ext(file).Length].Replace(' ', '_').Replace(',', '_');
 
 	private string MotionFileName() => MotionStem(_motionVideo != "" ? _motionVideo : _motionName == "" ? "new" : _motionName) + "_motion";
+
+	private void UseMotionCharacter(MotionSetupData setup)
+	{
+		if (setup.Image is { } picture && ImageCodec.Decode(picture) is { } image)
+		{
+			UseMotionImage(image);
+			if (setup.Joints.Length == _motionJoints.Length * 2)
+				_motionJoints = [.. setup.Joints.Chunk(2).Select(joint => (joint[0], joint[1]))];
+		}
+		if (setup.Gani is { } gani)
+			_motionSprites = new SpriteRig(Animation.Parse(gani), GaniRenderer) { Links = setup.Links };
+		(_motionName, _motionLinked, _motionRig) = (setup.Name, setup.Linked && _motionSprites is not null, null);
+	}
+
+	/// <summary>Takes only the character with its links from a stored rig; the motion stays.</summary>
+	private bool UseMotionRig(byte[] data)
+	{
+		try
+		{
+			if (JsonSerializer.Deserialize(data, MotionJson.Default.MotionSetupData) is not { Image: not null } setup)
+				return false;
+			UseMotionCharacter(setup);
+		}
+		catch (JsonException)
+		{
+			return false;
+		}
+		BuildMotion();
+		return true;
+	}
+
+	private Task SaveMotionRigAsync() => MotionWorkAsync(async () =>
+	{
+		var data = JsonSerializer.SerializeToUtf8Bytes(new MotionSetupData
+		{
+			Name = _motionName,
+			Gani = _motionSprites?.Source.Encode(),
+			Image = _motionImage is { } image ? ImageCodec.EncodePng(image) : null,
+			Joints = [.. _motionJoints.SelectMany(joint => new[] { joint.X, joint.Y })],
+			Linked = _motionLinked,
+			Links = [.. (_motionSprites?.Links ?? []).Where(change => change.From == 0)],
+		}, MotionJson.Default.MotionSetupData);
+		if (await Host.SaveFileAsync((_motionName == "" ? "character" : MotionStem(_motionName)) + MotionRigExtension, data).ConfigureAwait(true) is { } saved)
+			_motionStatus = "Saved " + saved.Name;
+	});
 
 	private Task SaveMotionSetupAsync() => MotionWorkAsync(async () =>
 	{
@@ -495,6 +560,12 @@ public sealed partial class ForgeEditor
 					return true;
 				case "Y":
 					StepMotionHistory(_motionRedo, _motionUndo);
+					return true;
+				case "C":
+					CopyMotionPose();
+					return true;
+				case "V":
+					PasteMotionPose(_motionPoseCopy);
 					return true;
 				case "S":
 					Fire(SaveMotionSetupAsync);

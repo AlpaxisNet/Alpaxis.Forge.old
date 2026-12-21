@@ -29,6 +29,9 @@
       "Import Motion finds the part that repeats with Find Loop and joins the end to the start with Smooth loop",
       "Import Motion puts items in the hands and sounds on the timeline",
       "Import Motion copies the links of one direction to another, mirrored for the opposite one, and shows the frames before and after faintly with Ghost",
+      "Import Motion shows the sitting body by itself when the person sits on the ground, and has a slot for a body that lies",
+      "Import Motion saves a character with its links as a rig to use on any motion",
+      "Import Motion copies, pastes and flips poses, moves and deletes marks on the timeline, and puts a sound wherever a foot lands",
       "Import Motion has undo and redo, keeps your work when Forge closes, and can save it as a setup file",
       "The list of files in your working directory is kept in FILENAMECACHE.txt in the settings folder, so Forge starts without searching the folder first",
       "The Built-In Objects icons are larger, and Character has its icon back"

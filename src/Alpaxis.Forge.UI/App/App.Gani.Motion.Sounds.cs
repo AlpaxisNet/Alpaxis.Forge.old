@@ -52,6 +52,13 @@ public sealed partial class ForgeEditor
 			_motionSounds.Add(new MotionSound(_motionPose, _motionSound));
 			BuildMotion();
 		}
+		if (c.Button(Bs("motionFootsteps"), RectI.From(add.Max.X + c.Dp(4), add.Min.Y, add.Max.X + c.Dp(96), add.Max.Y), "Footsteps", new ButtonOptions { Kind = ButtonKind.Dialog, Disabled = !ready, Tooltip = "Play the chosen sound wherever a foot lands" }) && ready)
+		{
+			KeepMotion();
+			_motionSounds = [.. _motionSounds.Union(Footsteps.Find(_motionPoses).Select(at => new MotionSound(at, _motionSound)))];
+			BuildMotion();
+			SettleMotion();
+		}
 		var here = !_motionBusy && _motionSounds.Exists(sound => sound.At == _motionPose);
 		if (c.Button(Bs("motionSoundRemove"), RectI.From(half + gap / 2, add.Min.Y, half + gap / 2 + c.Dp(104), add.Max.Y), "Remove Here", new ButtonOptions { Kind = ButtonKind.Dialog, Disabled = !here, Tooltip = "Take away the sounds at this step; a right-click on their mark in the timeline does the same" }) && here)
 		{

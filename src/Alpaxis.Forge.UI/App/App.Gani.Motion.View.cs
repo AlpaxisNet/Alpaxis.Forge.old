@@ -13,7 +13,7 @@ namespace Alpaxis.Forge.UI.App;
 
 public sealed partial class ForgeEditor
 {
-	private enum MotionGrip { None, Head, First, Last }
+	private enum MotionGrip { None, Head, First, Last, Change, Fix, Sound }
 
 	private static readonly Rgba MotionBone = new(0xff, 0xd0, 0x40);
 	private static readonly Rgba MotionJoint = new(0x40, 0xc0, 0xff);
@@ -37,6 +37,7 @@ public sealed partial class ForgeEditor
 	private bool _motionFour;
 	private bool _motionSmoothView;
 	private MotionGrip _motionGrip;
+	private int _motionMark;
 	private bool _motionPicking;
 	private bool _motionGhost;
 	private (double X, double Y) _motionGrab;
@@ -68,6 +69,29 @@ public sealed partial class ForgeEditor
 		KeepMotion();
 		_motionOptions = _motionOptions with { First = first, Count = last - first + 1 };
 		BuildMotion();
+	}
+
+	/// <summary>Moves a mark of the timeline to another step, or takes it away when that is below zero; false when the place is taken.</summary>
+	private bool MoveMotionMark(MotionGrip kind, int from, int to)
+	{
+		switch (kind)
+		{
+			case MotionGrip.Change when _motionSprites is { } rig && to < 0:
+				rig.Now = from;
+				rig.RemoveChange(_motionFacing, _motionLimb);
+				rig.Now = _motionPose;
+				return true;
+			case MotionGrip.Change:
+				return _motionSprites?.MoveChange(_motionFacing, _motionLimb, from, to) == true;
+			case MotionGrip.Fix when to < 0 || !_motionFixes.Exists(fix => fix.At == to):
+				_motionFixes = [.. _motionFixes.Where(fix => fix.At != from || to >= 0).Select(fix => fix.At == from ? fix with { At = to } : fix)];
+				return true;
+			case MotionGrip.Sound when to < 0 || !_motionSounds.Exists(sound => sound.At == to):
+				_motionSounds = [.. _motionSounds.Where(sound => sound.At != from || to >= 0).Select(sound => sound.At == from ? sound with { At = to } : sound)];
+				return true;
+			default:
+				return false;
+		}
 	}
 
 	/// <summary>Keeps every point where it is at this step, so later changes start from here.</summary>
@@ -232,6 +256,8 @@ public sealed partial class ForgeEditor
 			(_motionPicking, _motionPlaying) = (!_motionPicking, false);
 		if (Press("motionNew", "New Motion", 96, "Pose a motion by hand, without a video", false, _motionBusy))
 			PoseMotion(true);
+		if (Press("motionSaveRig", "Save Rig", 74, "Save the character with its links to use it on any motion; Choose File opens it", false, _motionBusy || _motionImage is null))
+			Fire(SaveMotionRigAsync);
 		x += c.Dp(6);
 		c.TextMid(RectI.From(x, y, r.Max.X, y + line), _motionStatus != "" ? _motionStatus : _motionPicking ? "Click the person to follow" : _motionVideo == "" ? "" : "The video is " + _motionLength.ToString("0.0", CultureInfo.InvariantCulture) + " s long", c.Metrics.SmallSize, c.Th.Text, TextAlign.Start);
 		(x, y) = (r.Min.X, y + line + c.Dp(6));
@@ -553,6 +579,12 @@ public sealed partial class ForgeEditor
 		}
 		else if (Press("motionFindLoop", "Find Loop", 78, "Use the part that repeats best", disabled: empty))
 			FindMotionLoop();
+		if (Press("motionCopyPose", "Copy", 44, "Copy the pose of this step (Ctrl+C)", disabled: empty))
+			CopyMotionPose();
+		if (Press("motionPastePose", "Paste", 48, "Put the copied pose at this step (Ctrl+V)", disabled: empty || _motionPoseCopy is null))
+			PasteMotionPose(_motionPoseCopy);
+		if (Press("motionFlipPose", "Flip", 40, "Swap left and right in the pose of this step", disabled: empty))
+			PasteMotionPose(PoseFixes.Flipped(_motionPoses[_motionPose]));
 		if (!empty)
 			c.TextMid(RectI.From(x + c.Dp(4), r.Min.Y, r.Max.X, r.Min.Y + line), string.Create(CultureInfo.InvariantCulture, $"Step {_motionPose + 1}/{_motionPoses.Count}, {_motionReadFrom + _motionPose * MotionRig.FrameMilliseconds / 1000.0:0.00} s, {_motionAnimation?.Frames.Count ?? 0} frames"), c.Metrics.SmallSize, c.Th.Text, TextAlign.Start);
 		var strip = RectI.From(r.Min.X, r.Min.Y + line + c.Dp(6), r.Max.X, r.Max.Y);
@@ -568,29 +600,38 @@ public sealed partial class ForgeEditor
 		int At(int pose) => inner.Min.X + (int)((long)inner.Dx * pose / count);
 		var info = Area("motionStrip").Update(c.Frame, strip, PointerCursor.Pointer);
 		var under = Math.Clamp((int)((long)(info.Position.X - pad) * count / Math.Max(1, inner.Dx)), 0, count - 1);
-		if (info.RightClick && !_motionBusy && info.Position.Y >= strip.Dy - 1 - row && _motionSounds.Where(sound => Math.Abs(At(sound.At) - strip.Min.X - info.Position.X) <= c.Dp(7)).MinBy(sound => Math.Abs(At(sound.At) - strip.Min.X - info.Position.X)) is { } gone)
+		var kind = (info.Position.Y - (pictures.Max.Y - strip.Min.Y)) is >= 0 and var below ? (MotionGrip)Math.Min((int)MotionGrip.Sound, (int)MotionGrip.Change + below / row) : MotionGrip.None;
+		IEnumerable<int> marks = kind switch { MotionGrip.Change when _motionLinked && _motionSprites is { } shown => shown.Changes(_motionFacing, _motionLimb), MotionGrip.Fix => _motionFixes.Select(fix => fix.At), MotionGrip.Sound => _motionSounds.Select(sound => sound.At), _ => [] };
+		var mark = marks.Where(at => Math.Abs(At(at) - strip.Min.X - info.Position.X) <= c.Dp(7)).DefaultIfEmpty(-1).MinBy(at => Math.Abs(At(at) - strip.Min.X - info.Position.X));
+		if (info.RightClick && !_motionBusy && mark >= 0)
 		{
 			KeepMotion();
-			_motionSounds.Remove(gone);
+			MoveMotionMark(kind, mark, -1);
 			BuildMotion();
 		}
 		if (info.Started && !_motionBusy && info.Button != PointerButtons.Secondary)
 		{
 			var mouse = strip.Min.X + info.Position.X;
 			var over = info.Position.Y >= ruler && info.Position.Y < pictures.Max.Y - strip.Min.Y;
-			_motionGrip = over && Math.Abs(mouse - At(MotionFirst)) <= c.Dp(7) ? MotionGrip.First : over && Math.Abs(mouse - At(MotionLast + 1)) <= c.Dp(7) ? MotionGrip.Last : MotionGrip.Head;
+			_motionGrip = over && Math.Abs(mouse - At(MotionFirst)) <= c.Dp(7) ? MotionGrip.First : over && Math.Abs(mouse - At(MotionLast + 1)) <= c.Dp(7) ? MotionGrip.Last : mark >= 0 ? kind : MotionGrip.Head;
+			_motionMark = mark;
 			if (_motionGrip != MotionGrip.Head)
 				KeepMotion();
 		}
 		if (_motionGrip != MotionGrip.None && !_motionBusy)
 		{
 			var (first, last) = _motionGrip switch { MotionGrip.First => (Math.Min(under, MotionLast), MotionLast), MotionGrip.Last => (MotionFirst, Math.Max(under, MotionFirst)), _ => (MotionFirst, MotionLast) };
+			if (_motionGrip >= MotionGrip.Change && under != _motionMark && MoveMotionMark(_motionGrip, _motionMark, under))
+			{
+				_motionMark = under;
+				BuildMotion();
+			}
 			if ((first, last) != (MotionFirst, MotionLast))
 			{
 				_motionOptions = _motionOptions with { First = first, Count = last - first + 1 };
 				BuildMotion();
 			}
-			GoToMotion(_motionGrip == MotionGrip.Head ? under : _motionGrip == MotionGrip.First ? first : last);
+			GoToMotion(_motionGrip >= MotionGrip.Change ? _motionMark : _motionGrip == MotionGrip.Head ? under : _motionGrip == MotionGrip.First ? first : last);
 			if (!info.Pressed)
 			{
 				if (_motionGrip != MotionGrip.Head)
