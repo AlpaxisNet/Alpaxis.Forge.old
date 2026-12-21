@@ -46,6 +46,12 @@ public enum Limb
 
 	/// <summary>The right shin with the foot.</summary>
 	RightShin,
+
+	/// <summary>What the left hand holds.</summary>
+	LeftItem,
+
+	/// <summary>What the right hand holds.</summary>
+	RightItem,
 }
 
 /// <summary>The sprite a limb shows in one facing.</summary>
@@ -73,7 +79,7 @@ public sealed class SpriteRig
 	private static readonly string[] Facings = ["up", "left", "down", "right"];
 
 	/// <summary>The name of each limb, in the order of <see cref="Limb"/>.</summary>
-	public static readonly string[] Names = ["Hat", "Head", "Body", "Left step", "Right step", "Left arm", "Left forearm", "Right arm", "Right forearm", "Left leg", "Left shin", "Right leg", "Right shin"];
+	public static readonly string[] Names = ["Hat", "Head", "Body", "Left step", "Right step", "Left arm", "Left forearm", "Right arm", "Right forearm", "Left leg", "Left shin", "Right leg", "Right shin", "Left item", "Right item"];
 
 	private readonly GaniRenderer _renderer;
 	private readonly bool _layered;
@@ -175,6 +181,37 @@ public sealed class SpriteRig
 	/// <summary>Whether a limb turns with the person instead of keeping upright.</summary>
 	public static bool Turns(Limb limb) => limb >= Limb.LeftArm;
 
+	/// <summary>Gives a facing the links of another one; the opposite facing gets them mirrored.</summary>
+	/// <param name="links">The links as they were copied.</param>
+	/// <param name="from">The facing they were copied from.</param>
+	/// <param name="to">The facing that gets them.</param>
+	public void Paste(IEnumerable<LimbChange> links, int from, int to)
+	{
+		var mirrored = Math.Abs(from - to) == 2;
+		Links = [.. links.Where(change => change.Facing == from).OrderBy(change => change.From).Select(change =>
+		{
+			var (limb, link) = (change.Limb, change.Link with { Sprite = Twin(change.Link.Sprite, from, to) });
+			if (mirrored)
+				link = link with { X = -link.X, Rotate = -link.Rotate, Points = link.Points is 0 or 180 ? 180 - link.Points : link.Points, Front = Turns(limb) && limb < Limb.LeftItem && to is 0 or 2 ? !link.Front : link.Front };
+			return change with { Facing = to, Limb = mirrored && to is 1 or 3 ? OtherSide(limb) : limb, Link = link };
+		})];
+	}
+
+	private static Limb OtherSide(Limb limb) => limb switch { Limb.LeftArm => Limb.RightArm, Limb.RightArm => Limb.LeftArm, Limb.LeftForearm => Limb.RightForearm, Limb.RightForearm => Limb.LeftForearm, Limb.LeftLeg => Limb.RightLeg, Limb.RightLeg => Limb.LeftLeg, Limb.LeftShin => Limb.RightShin, Limb.RightShin => Limb.LeftShin, Limb.LeftItem => Limb.RightItem, Limb.RightItem => Limb.LeftItem, _ => limb };
+
+	/// <summary>The sprite that shows the same in another facing, or the sprite itself when there is none.</summary>
+	private int Twin(int number, int from, int to)
+	{
+		if (Source.Sprites.GetValueOrDefault(number) is not { } sprite)
+			return number;
+		var area = Rect(sprite);
+		if (sprite.Type is "BODY" or "ATTR1" && area.Min.X == from * area.Dx)
+			return Number(sprite.Type, area.Add(new PointI((to - from) * area.Dx, 0)), sprite.Comment.Replace(Facings[from], Facings[to], StringComparison.OrdinalIgnoreCase));
+		if (sprite.Type == "HEAD" && area.Min.Y % (4 * area.Dy) == from * area.Dy)
+			return Number(sprite.Type, area.Add(new PointI(0, (to - from) * area.Dy)), sprite.Comment.Replace(Facings[from], Facings[to], StringComparison.OrdinalIgnoreCase));
+		return sprite.Comment.EndsWith(Facings[from], StringComparison.OrdinalIgnoreCase) && sprite.Comment[..^Facings[from].Length] + Facings[to] is var name && Source.Sprites.Values.FirstOrDefault(other => other.Rotation == 0 && other.Comment.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } twin ? twin.Index : number;
+	}
+
 	/// <summary>Adds a sprite that shows another part of the picture a sprite uses, and returns its number.</summary>
 	public int Cut(Sprite sprite, RectI area)
 	{
@@ -191,6 +228,7 @@ public sealed class SpriteRig
 	public Animation Animate(IReadOnlyList<PosePoint[]> poses, MotionOptions options)
 	{
 		MotionRig.RequirePerson(poses);
+		poses = MotionLoop.Close(poses, options);
 		var animation = new Animation { SingleDir = options.Turn, Loop = options.Loop, Defaults = new Dictionary<string, string>(Source.Defaults), DefaultOrder = [.. Source.DefaultOrder] };
 		var numbers = new Dictionary<(int Sprite, RectI Area, int Turn), int>();
 		var torso = MotionRig.TorsoLength(poses);
@@ -212,7 +250,8 @@ public sealed class SpriteRig
 				var facing = options.Turn ? facings[index] : direction;
 				var behind = Math.Abs(facing - facings[index]) == 2;
 				var tilt = TiltAt(index, facing);
-				var bend = tilt != 0 ? default : new PointI(behind ? -lean[index] : lean[index], drop[index]);
+				var straight = Math.Max(0, 1 - Math.Abs(tilt) / 45.0);
+				var bend = new PointI((int)Math.Round((behind ? -lean[index] : lean[index]) * straight), (int)Math.Round(drop[index] * straight));
 				int Seen(int turn) => behind ? 180 / MotionRig.StepDegrees - turn : turn;
 				Place(animation, numbers, frame.Dirs[direction], facing, limb => (Seen(turns[(int)limb].Straight[index]), Seen(turns[(int)limb].Bent[index])), steps[index], move, bend, tilt);
 			}
@@ -256,12 +295,13 @@ public sealed class SpriteRig
 				Add(sprite.Index, Rect(sprite), (int)Math.IEEERemainder(link.Rotate + tilt, 360), x + move.X, y + move.Y);
 			}
 		}
-		void Chain(Limb upper, Limb lower)
+		void Chain(Limb upper, Limb lower, Limb? item)
 		{
+			var start = pieces.Count;
 			var (joint, root) = (Joint(facing, upper), this[facing, upper]);
 			joint = Tilted(joint.X + root.X, joint.Y + root.Y);
 			var bent = Area(facing, lower) is not null;
-			foreach (var limb in new[] { upper, lower })
+			foreach (var limb in item is { } held ? new[] { upper, lower, held } : [upper, lower])
 			{
 				var link = this[facing, limb];
 				if (Area(facing, limb) is not { } area)
@@ -269,18 +309,23 @@ public sealed class SpriteRig
 				var (sin, cos) = Math.SinCos(link.Points * Math.PI / 180);
 				var length = Math.Abs(cos) * area.Dx + Math.Abs(sin) * area.Dy;
 				var reach = length / 2 - Math.Min(length, Math.Abs(sin) * area.Dx + Math.Abs(cos) * area.Dy) / 2;
-				var turn = (link.Follows ? (limb == upper && bent ? turns(limb).Bent : turns(limb).Straight) * MotionRig.StepDegrees : link.Points + tilt) + link.Rotate;
+				var turn = (link.Follows ? (limb == upper && bent ? turns(limb).Bent : turns(limb == item ? bent ? lower : upper : limb).Straight) * MotionRig.StepDegrees : link.Points + tilt) + link.Rotate;
 				(sin, cos) = Math.SinCos(turn * Math.PI / 180);
 				joint = (joint.X + (limb == upper ? 0 : link.X) + cos * reach, joint.Y + (limb == upper ? 0 : link.Y) + sin * reach);
 				Add(link.Sprite, area, (int)Math.IEEERemainder(turn - link.Points, 360), joint.X + move.X, joint.Y + move.Y);
 				joint = (joint.X + cos * reach, joint.Y + sin * reach);
+				if (limb != item || link.Front)
+					continue;
+				var behind = pieces[^1];
+				pieces.RemoveAt(pieces.Count - 1);
+				pieces.Insert(start, behind);
 			}
 		}
 		void Chains(bool front)
 		{
-			foreach (var (upper, lower) in new[] { (Limb.LeftLeg, Limb.LeftShin), (Limb.RightLeg, Limb.RightShin), (Limb.LeftArm, Limb.LeftForearm), (Limb.RightArm, Limb.RightForearm) })
+			foreach (var (upper, lower, item) in new (Limb, Limb, Limb?)[] { (Limb.LeftLeg, Limb.LeftShin, null), (Limb.RightLeg, Limb.RightShin, null), (Limb.LeftArm, Limb.LeftForearm, Limb.LeftItem), (Limb.RightArm, Limb.RightForearm, Limb.RightItem) })
 				if (this[facing, upper].Front == front)
-					Chain(upper, lower);
+					Chain(upper, lower, item);
 		}
 		Chains(false);
 		var stepped = step < 0 ? Limb.LeftStep : Limb.RightStep;
@@ -303,7 +348,7 @@ public sealed class SpriteRig
 			return null;
 		var gap = Enumerable.Range(1, columns.Length - 1).FirstOrDefault(index => columns[index] > columns[index - 1] + 2);
 		var left = limb is Limb.LeftArm or Limb.LeftForearm or Limb.LeftLeg or Limb.LeftShin;
-		var (from, to) = gap == 0 || !Turns(limb) ? (columns[0], columns[^1] + 1) : left == (facing != 0) ? (columns[gap], columns[^1] + 1) : (columns[0], columns[gap - 1] + 1);
+		var (from, to) = gap == 0 || limb is not (>= Limb.LeftArm and <= Limb.RightShin) ? (columns[0], columns[^1] + 1) : left == (facing != 0) ? (columns[gap], columns[^1] + 1) : (columns[0], columns[gap - 1] + 1);
 		var rows = Enumerable.Range(full.Min.Y, full.Dy).Where(y => Enumerable.Range(from, to - from).Any(x => image.At(x, y).A != 0)).ToArray();
 		return RectI.From(from, rows[0], to, rows[^1] + 1);
 	}
@@ -328,6 +373,8 @@ public sealed class SpriteRig
 	{
 		var left = limb is Limb.LeftArm or Limb.LeftForearm or Limb.LeftLeg or Limb.LeftShin;
 		var front = Turns(limb) && (facing == 2 || (facing == 1 && left) || (facing == 3 && !left));
+		if (limb is Limb.LeftItem or Limb.RightItem)
+			return new LimbLink(-1, 270, 0, 0, true);
 		if (!_layered)
 		{
 			var name = limb == Limb.Body && !Source.Sprites.Values.Any(sprite => sprite.Comment.Contains("body", StringComparison.OrdinalIgnoreCase)) ? "torso" : Names[(int)limb];
@@ -375,7 +422,9 @@ public sealed class SpriteRig
 	{
 		static PosePoint Middle(PosePoint first, PosePoint second) => new((first.X + second.X) / 2, (first.Y + second.Y) / 2, Math.Min(first.Score, second.Score));
 		var steps = MotionRig.Steps(poses, pose => Middle(pose[5], pose[6]) is var neck && Middle(pose[11], pose[12]) is var hip && MotionRig.Length((neck.X, neck.Y), (hip.X, hip.Y)) < torso * 0.4 ? null : MotionRig.Angle(hip, neck), -90, smooth);
-		return [.. steps.Select((step, index) => Math.Abs(step) < (facings[index] is 1 or 3 ? 2 : 3) ? 0 : step * MotionRig.StepDegrees)];
+		var legs = MotionRig.Smooth(MotionRig.Fill([.. poses.Select(pose => new[] { 11, 12, 15, 16 }.All(point => pose[point].Score >= MotionRig.Sure) ? (Math.Max(pose[15].Y, pose[16].Y) - (pose[11].Y + pose[12].Y) / 2) / torso : (double?)null)], 0), smooth);
+		int Most(int index) => (int)(4 + (1 - Math.Clamp(legs[index] / 0.8, 0, 1)) * 8);
+		return [.. steps.Select((step, index) => facings[index] is 0 or 2 && Math.Abs(step) < 3 ? 0 : Math.Clamp(step, -Most(index), Most(index)) * MotionRig.StepDegrees)];
 	}
 
 	private static int[] FacingLine(IReadOnlyList<PosePoint[]> poses, double torso)
@@ -411,7 +460,7 @@ public sealed class SpriteRig
 		double[] Line(Func<PosePoint[], double> value, params int[] points) => MotionRig.Smooth(MotionRig.Fill([.. poses.Select(pose => points.All(point => pose[point].Score >= MotionRig.Sure) ? value(pose) : (double?)null)], 0), options.Smooth);
 		var hip = Line(pose => (pose[11].X + pose[12].X) / 2, 11, 12);
 		var neck = Line(pose => (pose[5].X + pose[6].X) / 2, 5, 6);
-		var foot = Line(pose => Math.Max(pose[15].Y, pose[16].Y), 15, 16);
+		var foot = Line(pose => new[] { 0, 9, 10, 15, 16 }.Where(point => pose[point].Score >= MotionRig.Sure).Max(point => pose[point].Y), 15, 16);
 		var tall = Line(pose => Math.Max(pose[15].Y, pose[16].Y) - (pose[5].Y + pose[6].Y) / 2, 5, 6, 15, 16);
 		static double Rank(double[] line, double part) => line.Order().ElementAt((int)((line.Length - 1) * part));
 		var (middle, ground, stand) = (Rank(hip, 0.5), Rank(foot, 0.5), Math.Max(1, Rank(tall, 0.9)));

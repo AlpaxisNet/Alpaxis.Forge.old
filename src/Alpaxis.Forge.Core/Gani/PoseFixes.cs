@@ -17,6 +17,38 @@ public static class PoseFixes
 	private const int Fade = 6;
 	private const int Join = 20;
 
+	/// <summary>A person standing upright and seen from the front, once for each pose.</summary>
+	public static IReadOnlyList<PosePoint[]> Standing(int count)
+	{
+		(int X, int Y)[] places = [(256, 120), (266, 112), (246, 112), (280, 118), (232, 118), (300, 180), (212, 180), (318, 240), (194, 240), (322, 296), (190, 296), (284, 300), (228, 300), (286, 380), (226, 380), (288, 460), (224, 460)];
+		return [.. Enumerable.Range(0, count).Select(_ => places.Select(place => new PosePoint(place.X, place.Y, 1)).ToArray())];
+	}
+
+	/// <summary>The points that move along when a point of a posed person is moved.</summary>
+	public static int[] Carried(int point) => point switch { < 5 => [0, 1, 2, 3, 4], 5 or 6 => [.. Enumerable.Range(0, 11)], 7 or 8 => [point, point + 2], 11 or 12 => [.. Enumerable.Range(0, 13)], 13 or 14 => [point, point + 2], _ => [point] };
+
+	/// <summary>The poses with the fixes as keys: a point moves evenly from key to key and stays after the last one.</summary>
+	public static IReadOnlyList<PosePoint[]> Keyed(IReadOnlyList<PosePoint[]> poses, IReadOnlyCollection<PoseFix> keys)
+	{
+		var moved = poses.Select(pose => pose.ToArray()).ToArray();
+		foreach (var group in keys.Where(key => key.At >= 0 && key.At < poses.Count).GroupBy(key => key.Point))
+		{
+			var known = group.OrderBy(key => key.At).ToList();
+			if (known[0].At > 0)
+				known.Insert(0, new PoseFix(0, group.Key, poses[0][group.Key].X, poses[0][group.Key].Y));
+			for (int at = 0, index = 0; at < poses.Count; at++)
+			{
+				while (index + 1 < known.Count && known[index + 1].At <= at)
+					index++;
+				var (from, to) = (known[index], known[Math.Min(index + 1, known.Count - 1)]);
+				var part = to.At == from.At ? 0 : (double)(at - from.At) / (to.At - from.At);
+				part = part * part * (3 - 2 * part);
+				moved[at][group.Key] = new PosePoint(from.X + (to.X - from.X) * part, from.Y + (to.Y - from.Y) * part, 1);
+			}
+		}
+		return moved;
+	}
+
 	/// <summary>The poses with the fixes; a fix also moves the poses around it, and two near fixes of a point move all poses between them.</summary>
 	public static IReadOnlyList<PosePoint[]> Apply(IReadOnlyList<PosePoint[]> poses, IReadOnlyCollection<PoseFix> fixes)
 	{

@@ -22,6 +22,9 @@ public sealed record MotionOptions
 	/// <summary>Whether linked sprites face the way the person faces; otherwise each direction keeps its own facing.</summary>
 	public bool Turn { get; init; } = true;
 
+	/// <summary>Whether the end runs over into the start.</summary>
+	public bool Blend { get; set; }
+
 	/// <summary>Whether the body, head and hat of linked sprites tilt with the person's torso.</summary>
 	public bool Bend { get; set; } = true;
 
@@ -172,6 +175,7 @@ public sealed class MotionRig
 	public Animation Animate(IReadOnlyList<PosePoint[]> poses, string sheet, MotionOptions options)
 	{
 		RequirePerson(poses);
+		poses = MotionLoop.Close(poses, options);
 		var turns = new int[PartNames.Length][];
 		for (var part = 0; part < Torso; part++)
 		{

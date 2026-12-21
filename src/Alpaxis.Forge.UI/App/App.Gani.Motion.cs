@@ -52,6 +52,12 @@ public sealed class MotionSetupData
 	/// <summary>The points put in their right place.</summary>
 	public List<PoseFix> Fixes { get; set; } = [];
 
+	/// <summary>The sounds that play.</summary>
+	public List<MotionSound> Sounds { get; set; } = [];
+
+	/// <summary>Where the person to follow was picked in the video.</summary>
+	public List<MotionPick> Picks { get; set; } = [];
+
 	/// <summary>What the animation does.</summary>
 	public MotionOptions Options { get; set; } = new();
 }
@@ -71,7 +77,7 @@ public sealed partial class ForgeEditor
 	private const int MotionUndoLimit = 100;
 	private const int MotionPoints = 17;
 
-	private sealed record MotionState(PixelImage? Image, (double X, double Y)[] Joints, string Name, string Source, SpriteRig? Rig, IReadOnlyList<LimbChange> Links, bool Linked, List<PoseFix> Fixes, MotionOptions Options);
+	private sealed record MotionState(PixelImage? Image, (double X, double Y)[] Joints, string Name, string Source, SpriteRig? Rig, IReadOnlyList<LimbChange> Links, bool Linked, List<PoseFix> Fixes, List<MotionSound> Sounds, MotionOptions Options);
 
 	private PixelImage? _motionImage;
 	private (double X, double Y)[] _motionJoints = [];
@@ -83,6 +89,8 @@ public sealed partial class ForgeEditor
 	private IReadOnlyList<PosePoint[]> _motionFound = [];
 	private IReadOnlyList<PosePoint[]> _motionPoses = [];
 	private List<PoseFix> _motionFixes = [];
+	private List<MotionSound> _motionSounds = [];
+	private List<MotionPick> _motionPicks = [];
 	private List<MotionPicture> _motionPictures = [];
 	private int _motionStride = 1;
 	private bool _motionReread;
@@ -145,7 +153,7 @@ public sealed partial class ForgeEditor
 		BuildMotion();
 	}
 
-	private MotionState MotionNow() => new(_motionImage, [.. _motionJoints], _motionName, _motionSource, _motionSprites, _motionSprites?.Links ?? [], _motionLinked, [.. _motionFixes], _motionOptions);
+	private MotionState MotionNow() => new(_motionImage, [.. _motionJoints], _motionName, _motionSource, _motionSprites, _motionSprites?.Links ?? [], _motionLinked, [.. _motionFixes], [.. _motionSounds], _motionOptions);
 
 	/// <summary>Remembers the setup before a change, so the change can be undone.</summary>
 	private void KeepMotion()
@@ -161,7 +169,7 @@ public sealed partial class ForgeEditor
 	{
 		if (_motionUndo.Count == 0 || _motionUndo[^1] is not { } last || MotionNow() is not { } now)
 			return;
-		if (ReferenceEquals(last.Rig, now.Rig) && ReferenceEquals(last.Image, now.Image) && last.Options == now.Options && last.Linked == now.Linked && last.Joints.SequenceEqual(now.Joints) && last.Links.SequenceEqual(now.Links) && last.Fixes.SequenceEqual(now.Fixes))
+		if (ReferenceEquals(last.Rig, now.Rig) && ReferenceEquals(last.Image, now.Image) && last.Options == now.Options && last.Linked == now.Linked && last.Joints.SequenceEqual(now.Joints) && last.Links.SequenceEqual(now.Links) && last.Fixes.SequenceEqual(now.Fixes) && last.Sounds.SequenceEqual(now.Sounds))
 			_motionUndo.RemoveAt(_motionUndo.Count - 1);
 	}
 
@@ -173,7 +181,7 @@ public sealed partial class ForgeEditor
 		var state = from[^1];
 		from.RemoveAt(from.Count - 1);
 		(_motionImage, _motionName, _motionSource, _motionSprites, _motionLinked, _motionOptions) = (state.Image, state.Name, state.Source, state.Rig, state.Linked, state.Options);
-		(_motionJoints, _motionFixes, _motionRig) = ([.. state.Joints], [.. state.Fixes], null);
+		(_motionJoints, _motionFixes, _motionSounds, _motionRig) = ([.. state.Joints], [.. state.Fixes], [.. state.Sounds], null);
 		if (state.Rig is { } rig)
 			rig.Links = state.Links;
 		BuildMotion();
@@ -183,7 +191,7 @@ public sealed partial class ForgeEditor
 	private void BuildMotion()
 	{
 		(_motionAnimation, _motionStored) = (null, null);
-		_motionPoses = PoseFixes.Apply(_motionFound, _motionFixes);
+		_motionPoses = MotionPosed ? PoseFixes.Keyed(_motionFound, _motionFixes) : PoseFixes.Apply(_motionFound, _motionFixes);
 		if (_motionImage is not { } image)
 			return;
 		try
@@ -204,6 +212,36 @@ public sealed partial class ForgeEditor
 		{
 			_motionStatus = failure.Message;
 		}
+	}
+
+	/// <summary>Whether the motion is posed by hand instead of read from a video.</summary>
+	private bool MotionPosed => _motionVideo == "" && _motionFound.Count > 0;
+
+	/// <summary>Starts a motion without a video: a standing person whose points are posed step by step.</summary>
+	private void PoseMotion(bool fresh)
+	{
+		if (_motionBusy)
+			return;
+		var length = MotionSeconds("motionSpan");
+		if (length <= 0)
+		{
+			_motionStatus = "Enter the length in seconds.";
+			return;
+		}
+		_motionFound = PoseFixes.Standing(Math.Clamp((int)Math.Round(length * 1000 / MotionRig.FrameMilliseconds), 2, 1200));
+		(_motionStatus, _motionPlaying, _motionPose) = ("Go to a step and drag the points; the steps between are filled in", false, fresh ? 0 : Math.Min(_motionPose, _motionFound.Count - 1));
+		_motionOptions = _motionOptions with { First = 0, Count = int.MaxValue };
+		if (fresh)
+		{
+			(_motionVideo, _motionLength, _motionReadFrom, _motionFixes, _motionSounds, _motionPicks, _motionPictures) = ("", 0, 0, [], [], [], []);
+			_motionOptions = _motionOptions with { Turn = false };
+			_motionThumbs.Clear();
+			_motionSprites?.ClearChanges();
+			_motionUndo.Clear();
+			_motionRedo.Clear();
+			Input("motionStart").SetText("0");
+		}
+		BuildMotion();
 	}
 
 	private async Task MotionWorkAsync(Func<Task> work)
@@ -285,7 +323,7 @@ public sealed partial class ForgeEditor
 			await host.PrepareMotionAsync(MotionProgress<string>(text => text)).ConfigureAwait(true);
 			_motionLength = await host.VideoLengthAsync(path).ConfigureAwait(true);
 			(_motionVideo, _motionReread) = (path, false);
-			(_motionFound, _motionFixes, _motionPictures, _motionPose) = ([], [], [], 0);
+			(_motionFound, _motionFixes, _motionPictures, _motionPose, _motionSounds, _motionPicks) = ([], [], [], 0, [], []);
 			_motionThumbs.Clear();
 			_motionSprites?.ClearChanges();
 			_motionUndo.Clear();
@@ -314,7 +352,7 @@ public sealed partial class ForgeEditor
 		_motionThumbs.Clear();
 		_motionStride = Math.Max(1, (int)Math.Ceiling(Math.Min(length, Math.Max(0, _motionLength - start)) * rate / MotionPictureLimit));
 		var (count, stride) = (0, _motionStride);
-		var found = await host.ReadMotionAsync(_motionVideo, start, length, rate, new Progress<MotionPicture>(picture =>
+		var found = await host.ReadMotionAsync(_motionVideo, start, length, rate, _motionPicks, new Progress<MotionPicture>(picture =>
 		{
 			if (count++ % stride == 0)
 				pictures.Add(picture);
@@ -328,6 +366,7 @@ public sealed partial class ForgeEditor
 		if (by != 0)
 		{
 			_motionFixes = [.. _motionFixes.Select(fix => fix with { At = fix.At + by })];
+			_motionSounds = [.. _motionSounds.Select(sound => sound with { At = sound.At + by })];
 			_motionSprites?.ShiftChanges(by);
 			_motionUndo.Clear();
 			_motionRedo.Clear();
@@ -357,6 +396,8 @@ public sealed partial class ForgeEditor
 			Linked = _motionLinked,
 			Links = [.. _motionSprites?.Links ?? []],
 			Fixes = _motionFixes,
+			Sounds = _motionSounds,
+			Picks = _motionPicks,
 			Options = _motionOptions,
 		}, MotionJson.Default.MotionSetupData);
 	}
@@ -391,7 +432,7 @@ public sealed partial class ForgeEditor
 		if (setup.Gani is { } gani)
 			_motionSprites = new SpriteRig(Animation.Parse(gani), GaniRenderer) { Links = setup.Links };
 		(_motionName, _motionLinked, _motionFixes, _motionOptions, _motionRig) = (setup.Name, setup.Linked && _motionSprites is not null, setup.Fixes, setup.Options, null);
-		_motionReread = _motionVideo != "";
+		(_motionSounds, _motionPicks, _motionReread) = (setup.Sounds, setup.Picks, _motionVideo != "");
 		BuildMotion();
 		return true;
 	}
@@ -410,10 +451,15 @@ public sealed partial class ForgeEditor
 	{
 		var linked = _motionLinked ? _motionSprites : null;
 		if (_motionPoses.Count == 0 || (linked is null && _motionRig is null))
-			throw new InvalidOperationException("Choose a video of a person first.");
+			throw new InvalidOperationException("Choose a video of a person or start a new motion first.");
 		var name = MotionFileName();
 		var (poses, options) = (_motionPoses, _motionOptions);
-		byte[] Made(string sheet) => (linked?.Animate(poses, options) ?? _motionRig!.Animate(poses, sheet, options)).Encode();
+		byte[] Made(string sheet)
+		{
+			var animation = linked?.Animate(poses, options) ?? _motionRig!.Animate(poses, sheet, options);
+			MotionSound.Put(animation, _motionSounds, options);
+			return animation.Encode();
+		}
 		if (await Host.SaveFileAsync(name + ".gani", Made(name + MotionSheet)).ConfigureAwait(true) is not { } saved)
 			return;
 		var sheet = MotionStem(saved.Name) + MotionSheet;
@@ -472,6 +518,9 @@ public sealed partial class ForgeEditor
 				return true;
 			case KeyNames.End:
 				GoToMotion(MotionLast);
+				return true;
+			case "K" when MotionPosed:
+				KeyMotionPose();
 				return true;
 			case "I":
 				TrimMotion(_motionPose, MotionLast);

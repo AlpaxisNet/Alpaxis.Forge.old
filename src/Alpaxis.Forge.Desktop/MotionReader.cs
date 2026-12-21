@@ -22,7 +22,10 @@ internal static partial class MotionReader
 	private const int Points = 17;
 	private const float Sure = 0.25f;
 
-	private static readonly (double X, double Y, double Size) Whole = (0, 0, Side);
+	/// <summary>A square of the picture, given by its middle, and how far it is turned.</summary>
+	private readonly record struct View(double X, double Y, double Size, double Turn);
+
+	private static readonly View Whole = new(Side / 2.0, Side / 2.0, Side, 0);
 	private static readonly SemaphoreSlim Turn = new(1, 1);
 	private static InferenceSession? loaded;
 
@@ -83,7 +86,7 @@ internal static partial class MotionReader
 	}
 
 	/// <summary>Finds the points of the person in each picture of a part of a video.</summary>
-	public static async Task<IReadOnlyList<PosePoint[]>> ReadAsync(string path, double start, double length, int rate, IProgress<MotionPicture> progress)
+	public static async Task<IReadOnlyList<PosePoint[]>> ReadAsync(string path, double start, double length, int rate, IReadOnlyList<MotionPick> picks, IProgress<MotionPicture> progress)
 	{
 		var (whole, width, height) = await InfoAsync(path).ConfigureAwait(false);
 		length = Math.Min(length, whole - start);
@@ -97,7 +100,7 @@ internal static partial class MotionReader
 		var problems = process.StandardError.ReadToEndAsync();
 		var poses = new List<PosePoint[]>();
 		var square = new byte[Side * Side * 3];
-		var area = Whole;
+		var follower = new Follower(rate * 2);
 		var (shownWidth, shownHeight) = ((int)Math.Round((double)Side * width / Math.Max(width, height)), (int)Math.Round((double)Side * height / Math.Max(width, height)));
 		var (left, top) = ((Side - shownWidth) / 2, (Side - shownHeight) / 2);
 		var expected = Math.Max(1, length * rate);
@@ -105,11 +108,10 @@ internal static partial class MotionReader
 		{
 			while (await process.StandardOutput.BaseStream.ReadAtLeastAsync(square, square.Length, false).ConfigureAwait(false) == square.Length)
 			{
-				var pose = await Task.Run(() => Find(square, area)).ConfigureAwait(false);
-				if (area != Whole && Around(pose, width, height) == Whole)
-					pose = await Task.Run(() => Find(square, Whole)).ConfigureAwait(false);
+				var time = start + (double)poses.Count / rate;
+				var pick = picks.FirstOrDefault(pick => Math.Abs(pick.Time - time) <= 0.5 / rate) ?? (poses.Count == 0 ? picks.MinBy(pick => Math.Abs(pick.Time - time)) : null);
+				var pose = await Task.Run(() => follower.Next(square, pick is null ? null : (pick.X + left, pick.Y + top))).ConfigureAwait(false);
 				poses.Add([.. pose.Select(point => new PosePoint(point.X - left, point.Y - top, point.Score))]);
-				area = Around(pose, width, height);
 				progress.Report(new MotionPicture(Math.Min(1, poses.Count / expected), shownWidth, shownHeight, Inside(square, left, top, shownWidth, shownHeight), poses[^1]));
 			}
 		}
@@ -145,28 +147,81 @@ internal static partial class MotionReader
 		return (Number(time, 1) * 3600 + Number(time, 2) * 60 + Number(time, 3), turned ? height : width, turned ? width : height);
 	}
 
-	/// <summary>The square to look at in the next picture: around the person, or everything when the body was not found.</summary>
-	private static (double X, double Y, double Size) Around(PosePoint[] pose, int width, int height)
+	/// <summary>Follows one person from picture to picture.</summary>
+	private sealed class Follower(int patience)
 	{
-		if (Math.Max(pose[5].Score, pose[6].Score) < Sure || Math.Max(pose[11].Score, pose[12].Score) < Sure)
-			return Whole;
-		var known = pose.Where(point => point.Score >= Sure).ToArray();
-		var (x, y) = ((pose[11].X + pose[12].X) / 2, (pose[11].Y + pose[12].Y) / 2);
-		var reach = Math.Max(Math.Max(Math.Abs(pose[5].Y - y), Math.Abs(pose[6].Y - y)) * 1.9, known.Max(point => Math.Max(Math.Abs(point.X - x), Math.Abs(point.Y - y))) * 1.2);
-		var shown = (double)Side / Math.Max(width, height);
-		return reach * 2 >= Math.Max(width, height) * shown || reach < 8 ? Whole : (x - reach, y - reach, reach * 2);
+		private const double Good = 0.35;
+		private View? _view;
+		private int _lost;
+
+		/// <summary>Finds the person again; the points have no score while the person is out of sight.</summary>
+		public PosePoint[] Next(byte[] square, (double X, double Y)? pick)
+		{
+			var pose = pick is { } place ? Picked(square, place) : null;
+			if (pose is null && _view is { } view)
+			{
+				pose = Find(square, view);
+				if (!Fits(pose, view) || Quality(pose) < Good + 0.1)
+				{
+					var others = Enumerable.Range(1, 3).Select(turn => view with { Turn = view.Turn + turn * Math.PI / 2 }).Append(Whole).Select(other => Find(square, other)).Where(found => Fits(found, view)).ToList();
+					if (others.Count > 0 && others.MaxBy(Quality) is { } better && (!Fits(pose, view) || Quality(better) > Quality(pose) + 0.05))
+						pose = better;
+				}
+				if (!Fits(pose, view) || Quality(pose) < Good)
+				{
+					if (++_lost <= patience)
+					{
+						if (_lost % 4 == 0)
+							_view = view with { Size = Math.Min(Side * 1.2, view.Size * 1.1) };
+						return [.. pose.Select(point => point with { Score = 0 })];
+					}
+					pose = null;
+				}
+			}
+			pose ??= Find(square, Whole);
+			(_view, _lost) = (Body(pose) ? Around(pose) : null, 0);
+			return pose;
+		}
+
+		private static PosePoint[]? Picked(byte[] square, (double X, double Y) place) => new[] { 0.2, 0.35, 0.55, 0.8 }.Select(size => Find(square, new View(place.X, place.Y, size * Side, 0))).Where(pose => Body(pose) && Box(pose) is var box && place.X > box.Left - box.Reach && place.X < box.Right + box.Reach && place.Y > box.Top - box.Reach && place.Y < box.Bottom + box.Reach).MaxBy(Quality);
+
+		private static (double Left, double Top, double Right, double Bottom, double Reach) Box(PosePoint[] pose)
+		{
+			var known = pose.Where(point => point.Score >= Sure).ToArray();
+			var (left, top, right, bottom) = (known.Min(point => point.X), known.Min(point => point.Y), known.Max(point => point.X), known.Max(point => point.Y));
+			return (left, top, right, bottom, Math.Max(right - left, bottom - top) * 0.1);
+		}
+
+		private static double Quality(PosePoint[] pose) => pose.Skip(5).Average(point => point.Score);
+
+		private static bool Body(PosePoint[] pose) => Math.Max(pose[5].Score, pose[6].Score) >= Sure && Math.Max(pose[11].Score, pose[12].Score) >= Sure;
+
+		private static bool Fits(PosePoint[] pose, View view) => Body(pose) && Math.Abs((pose[11].X + pose[12].X) / 2 - view.X) < view.Size * 0.25 && Math.Abs((pose[11].Y + pose[12].Y) / 2 - view.Y) < view.Size * 0.25 && Tall(pose) is var tall && tall > view.Size * 0.05 && tall < view.Size * 0.5;
+
+		private static double Tall(PosePoint[] pose) => Math.Sqrt(Math.Pow((pose[5].X + pose[6].X - pose[11].X - pose[12].X) / 2, 2) + Math.Pow((pose[5].Y + pose[6].Y - pose[11].Y - pose[12].Y) / 2, 2));
+
+		/// <summary>The square to look at in the next picture, turned so that a person who is upside down or lies stands upright in it.</summary>
+		private static View Around(PosePoint[] pose)
+		{
+			var (x, y) = ((pose[11].X + pose[12].X) / 2, (pose[11].Y + pose[12].Y) / 2);
+			var reach = Math.Max(Tall(pose) * 1.9, pose.Where(point => point.Score >= Sure).Max(point => Math.Max(Math.Abs(point.X - x), Math.Abs(point.Y - y))) * 1.2);
+			var turn = Math.Atan2((pose[5].X + pose[6].X) / 2 - x, y - (pose[5].Y + pose[6].Y) / 2);
+			return new View(x, y, Math.Clamp(reach * 2, 16, Side * 1.2), Math.Abs(turn) < 0.9 ? 0 : turn);
+		}
 	}
 
-	private static PosePoint[] Find(byte[] square, (double X, double Y, double Size) area)
+	private static PosePoint[] Find(byte[] square, View area)
 	{
 		var session = loaded ?? throw new InvalidOperationException("The pose finder is not ready.");
 		var pixels = new int[Input * Input * 3];
-		var step = area.Size / Input;
+		var (sin, cos) = Math.SinCos(area.Turn);
+		(double X, double Y) Spot(double across, double down) => (area.X + ((across - 0.5) * cos - (down - 0.5) * sin) * area.Size, area.Y + ((across - 0.5) * sin + (down - 0.5) * cos) * area.Size);
 		for (var y = 0; y < Input; y++)
 		{
 			for (var x = 0; x < Input; x++)
 			{
-				var (sx, sy) = (area.X + (x + 0.5) * step - 0.5, area.Y + (y + 0.5) * step - 0.5);
+				var (sx, sy) = Spot((x + 0.5) / Input, (y + 0.5) / Input);
+				(sx, sy) = (sx - 0.5, sy - 0.5);
 				var (left, top) = ((int)Math.Floor(sx), (int)Math.Floor(sy));
 				var (fx, fy) = (sx - left, sy - top);
 				for (var channel = 0; channel < 3; channel++)
@@ -183,7 +238,10 @@ internal static partial class MotionReader
 			var values = output[0].GetTensorDataAsSpan<float>();
 			var pose = new PosePoint[Points];
 			for (var point = 0; point < Points; point++)
-				pose[point] = new PosePoint(area.X + values[point * 3 + 1] * area.Size, area.Y + values[point * 3] * area.Size, values[point * 3 + 2]);
+			{
+				var (across, down) = Spot(values[point * 3 + 1], values[point * 3]);
+				pose[point] = new PosePoint(across, down, values[point * 3 + 2]);
+			}
 			return pose;
 		}
 		catch (OnnxRuntimeException failure)

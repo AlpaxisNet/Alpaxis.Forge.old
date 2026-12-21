@@ -24,6 +24,11 @@
       "Import Motion has a timeline: play at any speed, go step by step, and drag the ends to use only a part. A limb can change its sprite from any step on",
       "Import Motion lets you drag the points on the video where they are wrong, and set the movement, smoothing and frame time",
       "Import Motion tilts the body, head and hat with the person, so bending down, push-ups and burpees show; Bend switches it off",
+      "Import Motion can start without a video: New Motion gives a standing person to pose step by step, and the steps between are filled in",
+      "Import Motion stays on one person, also upside down, and Pick Person chooses who to follow",
+      "Import Motion finds the part that repeats with Find Loop and joins the end to the start with Smooth loop",
+      "Import Motion puts items in the hands and sounds on the timeline",
+      "Import Motion copies the links of one direction to another, mirrored for the opposite one, and shows the frames before and after faintly with Ghost",
       "Import Motion has undo and redo, keeps your work when Forge closes, and can save it as a setup file",
       "The list of files in your working directory is kept in FILENAMECACHE.txt in the settings folder, so Forge starts without searching the folder first",
       "The Built-In Objects icons are larger, and Character has its icon back"

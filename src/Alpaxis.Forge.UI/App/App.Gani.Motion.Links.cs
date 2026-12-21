@@ -18,6 +18,7 @@ public sealed partial class ForgeEditor
 	private bool _motionCutting;
 	private PointI? _motionCutFrom;
 	private int _motionScroll;
+	private (int From, IReadOnlyList<LimbChange> Links)? _motionCopied;
 
 	/// <summary>The limbs of one facing, the sprites that can be linked to them, and the controls of the chosen limb.</summary>
 	private void DrawMotionLinks(UiContext c, RectI pane, SpriteRig rig)
@@ -103,7 +104,7 @@ public sealed partial class ForgeEditor
 		{
 			var item = RectI.From(list.Min.X + 1, list.Min.Y + limb * high, list.Max.X - 1, list.Min.Y + (limb + 1) * high);
 			if (Area("motionLimb:" + limb).Update(c.Frame, item, PointerCursor.Pointer).Clicked)
-				_motionLimb = (Limb)limb;
+				(_motionLimb, _motionScroll) = ((Limb)limb, _motionCutting ? 0 : _motionScroll);
 			if (_motionLimb == (Limb)limb)
 				c.Fill(item, c.Th.PanelRaised);
 			var sprite = rig.Source.Sprites.GetValueOrDefault(rig[_motionFacing, (Limb)limb].Sprite);
@@ -199,7 +200,7 @@ public sealed partial class ForgeEditor
 		}
 		if (_motionPull is not { } pull)
 			return;
-		var tilted = _motionLimb is not (Limb.LeftForearm or Limb.RightForearm or Limb.LeftShin or Limb.RightShin);
+		var tilted = _motionLimb is not (Limb.LeftForearm or Limb.RightForearm or Limb.LeftShin or Limb.RightShin or Limb.LeftItem or Limb.RightItem);
 		var (sin, cos) = Math.SinCos(tilted ? rig.TiltAt(_motionPose, _motionFacing) * Math.PI / 180 : 0);
 		var (across, down) = ((info.Position.X - pull.From.X) / scale, (info.Position.Y - pull.From.Y) / scale);
 		var moved = pull.Link with { X = pull.Link.X + (int)Math.Round(across * cos + down * sin), Y = pull.Link.Y + (int)Math.Round(down * cos - across * sin) };

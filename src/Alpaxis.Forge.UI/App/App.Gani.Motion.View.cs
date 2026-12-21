@@ -37,6 +37,10 @@ public sealed partial class ForgeEditor
 	private bool _motionFour;
 	private bool _motionSmoothView;
 	private MotionGrip _motionGrip;
+	private bool _motionPicking;
+	private bool _motionGhost;
+	private (double X, double Y) _motionGrab;
+	private PosePoint[] _motionHeld = [];
 
 	private int MotionFirst => Math.Clamp(_motionOptions.First, 0, Math.Max(0, _motionPoses.Count - 1));
 
@@ -66,6 +70,32 @@ public sealed partial class ForgeEditor
 		BuildMotion();
 	}
 
+	/// <summary>Keeps every point where it is at this step, so later changes start from here.</summary>
+	private void KeyMotionPose()
+	{
+		if (_motionBusy || !MotionPosed)
+			return;
+		KeepMotion();
+		var pose = _motionPoses[_motionPose];
+		_motionFixes.RemoveAll(fix => fix.At == _motionPose);
+		_motionFixes.AddRange(pose.Select((point, number) => new PoseFix(_motionPose, number, point.X, point.Y)));
+		BuildMotion();
+	}
+
+	private void FindMotionLoop()
+	{
+		if (MotionLoop.Find(_motionPoses, 0, _motionPoses.Count - 1) is not { } part)
+		{
+			_motionStatus = "Nothing repeats in this part of the video";
+			return;
+		}
+		KeepMotion();
+		_motionOptions = _motionOptions with { First = part.First, Count = part.Last - part.First + 1, Loop = true, Blend = true };
+		(_motionStatus, _motionFaced) = ("", -1);
+		BuildMotion();
+		PlayMotion(true);
+	}
+
 	private void AdvanceMotion(UiContext c)
 	{
 		if (_motionPlaying && !_motionBusy && _motionPoses.Count > 0)
@@ -74,9 +104,14 @@ public sealed partial class ForgeEditor
 			(_motionTick, _motionAhead) = (c.Frame.Now, _motionAhead + passed * MotionSpeeds[_motionSpeed]);
 			var steps = (int)(_motionAhead / MotionRig.FrameMilliseconds);
 			_motionAhead -= steps * MotionRig.FrameMilliseconds;
+			var before = _motionPose;
 			_motionPose += steps;
+			var wrapped = _motionPose > MotionLast;
 			if (_motionPose > MotionLast || _motionPose < MotionFirst)
 				_motionPose = MotionFirst + Math.Max(0, _motionPose - MotionFirst) % (MotionLast - MotionFirst + 1);
+			if (steps > 0)
+				foreach (var sound in _motionSounds.Where(sound => sound.At >= MotionFirst && sound.At <= MotionLast && (wrapped ? sound.At > before || sound.At <= _motionPose : sound.At > before && sound.At <= _motionPose)))
+					PlaySoundNamed(sound.File, 1);
 			c.Invalidate();
 		}
 		if (_motionSprites is not { } rig)
@@ -127,6 +162,19 @@ public sealed partial class ForgeEditor
 			linked = true;
 		if (Press("motionCut", "Auto Cut", 84, "Cuts one picture of the character into parts at its joints", !linked))
 			linked = false;
+		if (Press("motionSounds", "Sounds", 64, "Add sounds to the motion", _motionSounding))
+			(_motionSounding, _motionSoundFiles) = (!_motionSounding, null);
+		if (_motionLinked && !_motionSounding && _motionSprites is { } copied)
+		{
+			if (Press("motionCopy", "Copy Side", 78, "Copy all links of this direction", _motionCopied is not null))
+				_motionCopied = (_motionFacing, copied.Links);
+			if (Press("motionPaste", "Paste Side", 84, "Give this direction the copied links; the opposite direction gets them mirrored", disabled: _motionBusy || _motionCopied is not { } ready || ready.From == _motionFacing) && _motionCopied is { } copy)
+			{
+				KeepMotion();
+				copied.Paste(copy.Links, copy.From, _motionFacing);
+				BuildMotion();
+			}
+		}
 		if (linked != _motionLinked && !_motionBusy)
 		{
 			KeepMotion();
@@ -139,7 +187,9 @@ public sealed partial class ForgeEditor
 		DrawMotionVideo(c, RectI.From(r.Min.X + gap, top, r.Min.X + gap + half - gap / 2, panes));
 		DrawMotionResult(c, RectI.From(r.Min.X + gap + half + gap / 2, top, third - gap, panes));
 		var controls = RectI.From(third, top, r.Max.X - gap, panes);
-		if (_motionLinked && _motionSprites is { } sprites)
+		if (_motionSounding)
+			DrawMotionSounds(c, controls);
+		else if (_motionLinked && _motionSprites is { } sprites)
 			DrawMotionLinks(c, controls, sprites);
 		else
 			DrawMotionJoints(c, controls);
@@ -165,20 +215,35 @@ public sealed partial class ForgeEditor
 		}
 		Seconds("motionStart", "Start (s):", 62);
 		Seconds("motionSpan", "Length (s):", 70);
-		if (c.Button(Bs("motionRead"), RectI.From(x, y, x + c.Dp(96), y + line), "Read Video", new ButtonOptions { Kind = ButtonKind.Dialog, Disabled = _motionBusy || _motionVideo == "", Tooltip = "Read this part of the video" }) && !_motionBusy && _motionVideo != "")
+		bool Press(string id, string label, int width, string tooltip, bool active, bool disabled)
+		{
+			var hit = c.Button(Bs(id), RectI.From(x, y, x + c.Dp(width), y + line), label, new ButtonOptions { Kind = ButtonKind.Dialog, Tooltip = tooltip, Active = active, Disabled = disabled });
+			x += c.Dp(width + 4);
+			return hit && !disabled;
+		}
+		if (MotionPosed)
+		{
+			if (Press("motionRead", "Set Length", 92, "Make the motion this long; your steps stay", false, _motionBusy))
+				PoseMotion(false);
+		}
+		else if (Press("motionRead", "Read Video", 92, "Read this part of the video", false, _motionBusy || _motionVideo == ""))
 			Fire(() => MotionReadAsync(host));
-		x += c.Dp(108);
-		c.TextMid(RectI.From(x, y, r.Max.X, y + line), _motionStatus != "" ? _motionStatus : _motionVideo == "" ? "" : "The video is " + _motionLength.ToString("0.0", CultureInfo.InvariantCulture) + " s long", c.Metrics.SmallSize, c.Th.Text, TextAlign.Start);
+		if (Press("motionPick", "Pick Person", 96, "Click the person to follow in the video; also helps where the wrong one is followed", _motionPicking, _motionBusy || _motionVideo == "" || _motionPictures.Count == 0))
+			(_motionPicking, _motionPlaying) = (!_motionPicking, false);
+		if (Press("motionNew", "New Motion", 96, "Pose a motion by hand, without a video", false, _motionBusy))
+			PoseMotion(true);
+		x += c.Dp(6);
+		c.TextMid(RectI.From(x, y, r.Max.X, y + line), _motionStatus != "" ? _motionStatus : _motionPicking ? "Click the person to follow" : _motionVideo == "" ? "" : "The video is " + _motionLength.ToString("0.0", CultureInfo.InvariantCulture) + " s long", c.Metrics.SmallSize, c.Th.Text, TextAlign.Start);
 		(x, y) = (r.Min.X, y + line + c.Dp(6));
 		double Slide(string id, string label, int width, double value, double max)
 		{
 			Label(label, width);
 			var state = MotionSlider(id);
 			var was = state.Drag;
-			var next = c.Slider(state, RectI.From(x, y, x + c.Dp(90), y + line), value, 0, max);
+			var next = c.Slider(state, RectI.From(x, y, x + c.Dp(64), y + line), value, 0, max);
 			if (state.Drag && !was)
 				KeepMotion();
-			x += c.Dp(104);
+			x += c.Dp(74);
 			return next;
 		}
 		bool Check(string id, string label, int width, bool value)
@@ -195,7 +260,7 @@ public sealed partial class ForgeEditor
 		if (c.Button(Bs("motionFrame"), RectI.From(x, y, x + c.Dp(112), y + line), "Frames " + before.Milliseconds + " ms", new ButtonOptions { Kind = ButtonKind.Dialog, Tooltip = "How long each frame of the gani shows; longer makes fewer frames" }))
 			options = options with { Milliseconds = before.Milliseconds >= 200 ? MotionRig.FrameMilliseconds : before.Milliseconds + MotionRig.FrameMilliseconds };
 		x += c.Dp(122);
-		options = options with { Loop = Check("motionLoop", "Loop", 58, before.Loop) };
+		options = options with { Loop = Check("motionLoop", "Loop", 54, before.Loop), Blend = Check("motionBlend", "Smooth loop", 104, before.Blend) };
 		options = _motionLinked ? options with { Turn = Check("motionTurn", "Turn with the person", 164, before.Turn), Bend = Check("motionBend", "Bend", 62, before.Bend) } : options with { Mirror = Check("motionMirror", "Mirror for left", 120, before.Mirror) };
 		if (options == before || _motionBusy)
 			return;
@@ -300,7 +365,7 @@ public sealed partial class ForgeEditor
 		var info = Area("motionVideo").Update(c.Frame, pane, PointerCursor.Default);
 		if (_motionPictures.Count == 0 && _motionPoses.Count == 0)
 		{
-			MotionHint(c, pane, _motionBusy && _motionVideo != "" ? "Reading the video..." : "Choose a video of a person");
+			MotionHint(c, pane, _motionBusy && _motionVideo != "" ? "Reading the video..." : "Choose a video of a person, or New Motion to pose by hand");
 			return;
 		}
 		var picture = _motionPictures.Count == 0 ? null : _motionPictures[_motionBusy ? ^1 : Math.Min(_motionPose / _motionStride, _motionPictures.Count - 1)];
@@ -320,6 +385,18 @@ public sealed partial class ForgeEditor
 			var close = Enumerable.Range(0, pose.Length).Where(point => pose[point].Score >= MotionRig.Sure).DefaultIfEmpty(0).MinBy(point => Math.Pow(pose[point].X - mouse.X, 2) + Math.Pow(pose[point].Y - mouse.Y, 2));
 			near = Math.Sqrt(Math.Pow(pose[close].X - mouse.X, 2) + Math.Pow(pose[close].Y - mouse.Y, 2)) * scale <= c.Dp(12) ? close : -1;
 		}
+		if (_motionPicking && !_motionBusy)
+		{
+			near = -1;
+			if (info.Clicked && Host is IMotionHost host)
+			{
+				var time = _motionReadFrom + _motionPose * MotionRig.FrameMilliseconds / 1000.0;
+				_motionPicks.RemoveAll(pick => Math.Abs(pick.Time - time) < 0.03);
+				_motionPicks.Add(new MotionPick(time, Math.Clamp(mouse.X, 0, width), Math.Clamp(mouse.Y, 0, height)));
+				_motionPicking = false;
+				Fire(() => MotionReadAsync(host));
+			}
+		}
 		if (info.RightClick && near >= 0 && fixes.Contains(near))
 		{
 			KeepMotion();
@@ -329,14 +406,18 @@ public sealed partial class ForgeEditor
 		if (info.Started && near >= 0 && info.Button != PointerButtons.Secondary)
 		{
 			KeepMotion();
-			(_motionPoint, _motionPlaying) = (near, false);
+			(_motionPoint, _motionPlaying, _motionGrab, _motionHeld) = (near, false, mouse, pose);
 		}
 		if (_motionPoint >= 0)
 		{
 			if (info.Dragging || info.Released)
 			{
-				_motionFixes.RemoveAll(fix => fix.At == _motionPose && fix.Point == _motionPoint);
-				_motionFixes.Add(new PoseFix(_motionPose, _motionPoint, Math.Clamp(mouse.X, 0, width), Math.Clamp(mouse.Y, 0, height)));
+				int[] carried = MotionPosed ? PoseFixes.Carried(_motionPoint) : [_motionPoint];
+				_motionFixes.RemoveAll(fix => fix.At == _motionPose && carried.Contains(fix.Point));
+				if (MotionPosed)
+					_motionFixes.AddRange(carried.Select(point => new PoseFix(_motionPose, point, _motionHeld[point].X + mouse.X - _motionGrab.X, _motionHeld[point].Y + mouse.Y - _motionGrab.Y)));
+				else
+					_motionFixes.Add(new PoseFix(_motionPose, _motionPoint, Math.Clamp(mouse.X, 0, width), Math.Clamp(mouse.Y, 0, height)));
 				BuildMotion();
 				pose = _motionPoses[_motionPose];
 			}
@@ -363,7 +444,7 @@ public sealed partial class ForgeEditor
 				var size = c.Dp(point == near ? 6 : 3);
 				c.FillEllipse(RectI.From((int)x - size, (int)y - size, (int)x + size, (int)y + size), fixes.Contains(point) ? MotionFixed : MotionJoint);
 			}
-			MotionCaption(c, pane, near < 0 ? GoPath.Base(_motionVideo) : MotionPointNames[near] + (fixes.Contains(near) ? " - fixed here, right-click to undo the fix" : " - drag to fix"));
+			MotionCaption(c, pane, near < 0 ? MotionPosed ? "Posed by hand" : GoPath.Base(_motionVideo) : MotionPointNames[near] + (fixes.Contains(near) ? " - set here, right-click to undo it" : MotionPosed ? " - drag to pose" : " - drag to fix"));
 		});
 	}
 
@@ -397,6 +478,8 @@ public sealed partial class ForgeEditor
 			_motionSmoothView = !_motionSmoothView;
 		if (Press("motionFour", "All 4", 46, "Show all four directions", _motionFour))
 			_motionFour = !_motionFour;
+		if (x + c.Dp(50) <= bar.Max.X && Press("motionGhost", "Ghost", 50, "Show the frames before and after this one faintly", _motionGhost))
+			_motionGhost = !_motionGhost;
 		c.TextMid(RectI.From(x + c.Dp(4), bar.Min.Y, bar.Max.X - c.Dp(4), bar.Max.Y), _motionName, c.Metrics.SmallSize, c.Th.Text, TextAlign.Start);
 		if (_motionAnimation is not { Frames.Count: > 0 } animation)
 		{
@@ -408,7 +491,14 @@ public sealed partial class ForgeEditor
 		var frame = animation.FrameAt(Math.Min(Math.Clamp(_motionPose - MotionFirst, 0, MotionLast - MotionFirst) * MotionRig.FrameMilliseconds, animation.TotalDuration() - 1));
 		void Show(RectI cell, int direction)
 		{
-			var (picture, box) = GaniRenderer.RenderFrame(animation, frame, direction, 1);
+			if (_motionGhost && animation.Frames.Count > 2)
+				foreach (var other in new[] { frame - 1, frame + 1 }.Where(other => other >= 0 && other < animation.Frames.Count))
+					c.WithOpacity(0.3, () => Draw(cell, direction, other));
+			Draw(cell, direction, frame);
+		}
+		void Draw(RectI cell, int direction, int number)
+		{
+			var (picture, box) = GaniRenderer.RenderFrame(animation, number, direction, 1);
 			var (left, top) = ((int)((cell.Min.X + cell.Max.X) / 2 + (box.Min.X - 24) * scale), (int)(cell.Max.Y - cell.Dy / 6 + (box.Min.Y - 48) * scale));
 			c.WithClip(cell, () => c.DrawImage(picture, RectI.From(left, top, left + (int)(box.Dx * scale), top + (int)(box.Dy * scale)), !_motionSmoothView));
 		}
@@ -456,8 +546,15 @@ public sealed partial class ForgeEditor
 			_motionFixes.RemoveAll(fix => fix.At == _motionPose);
 			BuildMotion();
 		}
+		if (MotionPosed)
+		{
+			if (Press("motionKey", "Key Pose", 74, "Keep the whole pose as it is at this step (K)", disabled: empty))
+				KeyMotionPose();
+		}
+		else if (Press("motionFindLoop", "Find Loop", 78, "Use the part that repeats best", disabled: empty))
+			FindMotionLoop();
 		if (!empty)
-			c.TextMid(RectI.From(x + c.Dp(4), r.Min.Y, r.Max.X, r.Min.Y + line), string.Create(CultureInfo.InvariantCulture, $"Step {_motionPose + 1} of {_motionPoses.Count}, {_motionReadFrom + _motionPose * MotionRig.FrameMilliseconds / 1000.0:0.00} s - {_motionAnimation?.Frames.Count ?? 0} frames"), c.Metrics.SmallSize, c.Th.Text, TextAlign.Start);
+			c.TextMid(RectI.From(x + c.Dp(4), r.Min.Y, r.Max.X, r.Min.Y + line), string.Create(CultureInfo.InvariantCulture, $"Step {_motionPose + 1}/{_motionPoses.Count}, {_motionReadFrom + _motionPose * MotionRig.FrameMilliseconds / 1000.0:0.00} s, {_motionAnimation?.Frames.Count ?? 0} frames"), c.Metrics.SmallSize, c.Th.Text, TextAlign.Start);
 		var strip = RectI.From(r.Min.X, r.Min.Y + line + c.Dp(6), r.Max.X, r.Max.Y);
 		c.Fill(strip, c.Th.PanelDark);
 		c.Stroke(strip, 1, c.Th.Border);
@@ -467,11 +564,17 @@ public sealed partial class ForgeEditor
 		var pad = c.Dp(10);
 		var inner = RectI.From(strip.Min.X + pad, strip.Min.Y + 1, strip.Max.X - pad, strip.Max.Y - 1);
 		var (count, ruler, row) = (_motionPoses.Count, c.Dp(16), c.Dp(14));
-		var pictures = RectI.From(inner.Min.X, inner.Min.Y + ruler, inner.Max.X, inner.Max.Y - row * 2);
+		var pictures = RectI.From(inner.Min.X, inner.Min.Y + ruler, inner.Max.X, inner.Max.Y - row * 3);
 		int At(int pose) => inner.Min.X + (int)((long)inner.Dx * pose / count);
 		var info = Area("motionStrip").Update(c.Frame, strip, PointerCursor.Pointer);
 		var under = Math.Clamp((int)((long)(info.Position.X - pad) * count / Math.Max(1, inner.Dx)), 0, count - 1);
-		if (info.Started && !_motionBusy)
+		if (info.RightClick && !_motionBusy && info.Position.Y >= strip.Dy - 1 - row && _motionSounds.Where(sound => Math.Abs(At(sound.At) - strip.Min.X - info.Position.X) <= c.Dp(7)).MinBy(sound => Math.Abs(At(sound.At) - strip.Min.X - info.Position.X)) is { } gone)
+		{
+			KeepMotion();
+			_motionSounds.Remove(gone);
+			BuildMotion();
+		}
+		if (info.Started && !_motionBusy && info.Button != PointerButtons.Secondary)
 		{
 			var mouse = strip.Min.X + info.Position.X;
 			var over = info.Position.Y >= ruler && info.Position.Y < pictures.Max.Y - strip.Min.Y;
@@ -530,6 +633,7 @@ public sealed partial class ForgeEditor
 				Marks(rig.Changes(_motionFacing, _motionLimb), pictures.Max.Y, MotionJoint);
 			}
 			Marks(_motionFixes.Select(fix => fix.At), pictures.Max.Y + row, MotionFixed);
+			Marks(_motionSounds.Select(sound => sound.At), pictures.Max.Y + row * 2, MotionBone);
 			var head = (At(_motionPose) + At(_motionPose + 1)) / 2;
 			c.Fill(RectI.From(head - 1, inner.Min.Y, head + 1, inner.Max.Y), new Rgba(0xff, 0x50, 0x50));
 		});

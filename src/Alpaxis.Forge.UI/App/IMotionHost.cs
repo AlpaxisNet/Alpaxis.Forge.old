@@ -14,6 +14,12 @@ namespace Alpaxis.Forge.UI.App;
 /// <param name="Pose">The person's points in its pixels.</param>
 public sealed record MotionPicture(double Done, int Width, int Height, byte[] Rgb, PosePoint[] Pose);
 
+/// <summary>A place on the person to follow.</summary>
+/// <param name="Time">The time in the video, in seconds.</param>
+/// <param name="X">The place across in the picture.</param>
+/// <param name="Y">The place down in the picture.</param>
+public sealed record MotionPick(double Time, double X, double Y);
+
 /// <summary>A host that can find people in pictures and videos. Its tasks throw <see cref="InvalidOperationException"/> with a message for the user when they fail.</summary>
 public interface IMotionHost
 {
@@ -29,6 +35,6 @@ public interface IMotionHost
 	/// <summary>Finds the body points of the character in a picture, in its pixels.</summary>
 	Task<PosePoint[]> FindPoseAsync(PixelImage image);
 
-	/// <summary>Finds the body points of the person in a part of a video, at a number of pictures a second.</summary>
-	Task<IReadOnlyList<PosePoint[]>> ReadMotionAsync(string path, double start, double length, int rate, IProgress<MotionPicture> progress);
+	/// <summary>Finds the body points of the person in a part of a video, at a number of pictures a second; the picks tell which person to follow from their time on.</summary>
+	Task<IReadOnlyList<PosePoint[]>> ReadMotionAsync(string path, double start, double length, int rate, IReadOnlyList<MotionPick> picks, IProgress<MotionPicture> progress);
 }
