@@ -26,4 +26,7 @@ public enum DocKind
 
 	/// <summary>A script.</summary>
 	Script,
+
+	/// <summary>The motion importer.</summary>
+	Motion,
 }

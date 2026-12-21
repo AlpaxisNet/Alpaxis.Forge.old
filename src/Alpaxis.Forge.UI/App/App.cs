@@ -37,6 +37,8 @@ public sealed partial class ForgeEditor : IThemedScreen
 		Host = host;
 		Storage = storage;
 		Assets = assets;
+		if (host.SettingsFolder != "")
+			assets.Cache = new FileNameCache(System.IO.Path.Combine(host.SettingsFolder, FileNameStore));
 		Art = new LevelArt(assets);
 		_tabBar.DragFrom = -1;
 		ApplyDefaultSettings();
@@ -202,6 +204,7 @@ public sealed partial class ForgeEditor : IThemedScreen
 			DrawPlayOverlays(c, window);
 		if (PlayMode)
 			c.WithClip(_playArea, () => DrawPlayMenu(c, _playArea));
+		DrawTutorial(c, window);
 		CaptureTabPreview(c, new PointI(window.Dx, window.Dy));
 		DrawTabDragPreview(c);
 		c.DrawTooltip(window);

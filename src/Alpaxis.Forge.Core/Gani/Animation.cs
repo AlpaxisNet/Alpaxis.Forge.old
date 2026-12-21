@@ -72,10 +72,10 @@ public sealed class Animation
 	/// <summary>The items of a movie.</summary>
 	public List<MovieItem> MovieItems { get; set; } = [];
 
-	/// <summary>Makes an empty single-direction animation holding the shadow sprite.</summary>
+	/// <summary>Makes an empty four-direction animation holding the shadow sprite.</summary>
 	public static Animation Create()
 	{
-		var animation = new Animation { SingleDir = true, Defaults = { ["SPRITES"] = "sprites.png" }, DefaultOrder = ["SPRITES"] };
+		var animation = new Animation { Defaults = { ["SPRITES"] = "sprites.png" }, DefaultOrder = ["SPRITES"] };
 		animation.Sprites[0] = new Sprite { Index = 0, Type = "SPRITES", Width = 24, Height = 12, Comment = "shadow" };
 		animation.Order = [0];
 		var frame = new Frame();

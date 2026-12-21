@@ -29,7 +29,10 @@ public sealed partial class ForgeEditor
 	public bool ShowConfirm { get; set; }
 
 	/// <summary>Whether any dialog that blocks the editor is open.</summary>
-	public bool AnyDialogOpen() => McpOpen || ShowAbout || ShowSettings || ShowNewFile || ShowDefaults || ShowGmap || ShowPlayer || ShowConfirm || ShowGaniExport || ShowGaniImport || ShowGaniImages || ShowParticleExport || ShowObject || NpcModal is not null || _cssEditor is not null || _tsDlg is not null || _tileDlg != TileDlgNone;
+	public bool AnyDialogOpen() => McpOpen || ShowGmap || ShowPlayer || NpcModal is not null || SmallDialogOpen();
+
+	/// <summary>Whether a dialog without a tutorial is open.</summary>
+	private bool SmallDialogOpen() => ShowAbout || ShowSettings || ShowNewFile || ShowDefaults || ShowConfirm || ShowGaniExport || ShowGaniImport || ShowGaniImages || ShowParticleExport || ShowObject || _cssEditor is not null || _tsDlg is not null || _tileDlg != TileDlgNone;
 
 	/// <summary>Closes the dialogs and menus that closing every modal also takes away.</summary>
 	private void CloseDialogs()
@@ -52,7 +55,7 @@ public sealed partial class ForgeEditor
 			_frameHooked = true;
 			LoadSettings();
 			RestoreSession();
-			if (Assets.Workspace == "")
+			if (Assets.Workspace == "" && _tutorialsSeen.Contains("forge"))
 				AskConfirm("Forge ships without game art. Choose the folder that holds your own images, ganis, sounds and levels; it is scanned for every file the editor needs.", false, ChooseWorkingDirectory);
 			if (Host.CanCheckForUpdates)
 				CheckUpdate(false, TimeSpan.FromSeconds(3));
@@ -149,18 +152,26 @@ public sealed partial class ForgeEditor
 			ShowNewFile = false;
 	}
 
+	private List<string> _defaultGanis = [];
+	private List<string> _defaultLevels = [];
+
+	/// <summary>Opens the list of ganis and levels in the working folder and among the program's own files.</summary>
+	private void OpenDefaults()
+	{
+		var files = Assets.ListFiles("ganis").Concat(Assets.ListFiles("levels")).Concat(Assets.WorkspaceFiles()).DistinctBy(GoPath.Base, StringComparer.OrdinalIgnoreCase).OrderBy(GoPath.Base, StringComparer.OrdinalIgnoreCase).ToList();
+		_defaultGanis = [.. files.Where(file => GoPath.Ext(file).Equals(".gani", StringComparison.OrdinalIgnoreCase))];
+		_defaultLevels = [.. files.Where(file => GoPath.Ext(file).ToLowerInvariant() is ".nw" or ".graal" or ".zelda" or ".gmap")];
+		_defaultScroll.Offset = 0;
+		Input("defaultFilter").SetText("");
+		ShowDefaults = true;
+	}
+
 	private void DrawOpenDefault(UiContext c, RectI window)
 	{
-		var folder = DefaultTab == 0 ? "ganis" : "levels";
-		var valid = new List<string>();
-		foreach (var file in Assets.ListFiles(folder))
-		{
-			var extension = GoPath.Ext(GoPath.Base(file)).ToLowerInvariant();
-			if (DefaultTab == 0 ? extension == ".gani" : extension is ".nw" or ".graal" or ".zelda" or ".gmap")
-				valid.Add(file);
-		}
-		var contentH = Math.Min(420, Math.Max(300, valid.Count * 43));
-		var r = Centered(window, 420, contentH + 91);
+		var filter = Input("defaultFilter").Text.Trim();
+		var valid = (DefaultTab == 0 ? _defaultGanis : _defaultLevels).Where(file => GoPath.Base(file).Contains(filter, StringComparison.OrdinalIgnoreCase)).ToList();
+		var contentH = Math.Clamp(window.Dy - 140, 120, 420);
+		var r = Centered(window, 420, contentH + 127);
 		c.Fill(r, c.Th.DialogBg);
 		c.Stroke(r, 2, c.Th.PanelDark);
 		var title = RectI.From(r.Min.X + 2, r.Min.Y + 2, r.Max.X - 2, r.Min.Y + 42);
@@ -182,11 +193,17 @@ public sealed partial class ForgeEditor
 				c.Fill(tr, c.Th.TabHoverBg);
 			c.TextMid(tr, tabNames[index], c.Metrics.BodySize, DefaultTab == index ? c.Th.TextOn : c.Th.TextDim, TextAlign.Center);
 			if (info.Clicked)
+			{
 				DefaultTab = index;
+				_defaultScroll.Offset = 0;
+			}
 			tx += tabWidths[index];
 		}
-		var content = RectI.From(r.Min.X + 2, r.Min.Y + 42, r.Max.X - 2, r.Max.Y - 49);
+		_ = c.Input(Input("defaultFilter"), RectI.From(r.Min.X + 10, r.Min.Y + 48, r.Max.X - 10, r.Min.Y + 74), "", "Filter");
+		var content = RectI.From(r.Min.X + 2, r.Min.Y + 80, r.Max.X - 2, r.Max.Y - 47);
 		c.Fill(content, c.Th.Panel);
+		if (valid.Count == 0)
+			c.TextMid(content, filter != "" ? "Nothing matches the filter" : Assets.Workspace == "" ? "Choose a working directory first" : DefaultTab == 0 ? "No ganis in the working directory" : "No levels in the working directory", c.Metrics.SmallSize, c.Th.TextDim, TextAlign.Center);
 		var maxScroll = Math.Max(0, valid.Count * 43 - content.Dy);
 		var list = Area("defaultList").Update(c.Frame, content, PointerCursor.Default);
 		if (list.Scroll.Y != 0)

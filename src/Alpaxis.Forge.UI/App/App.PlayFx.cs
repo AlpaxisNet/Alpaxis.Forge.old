@@ -25,6 +25,7 @@ public sealed partial class ForgeEditor
 		public double EndY;
 		public double Age;
 		public double Time;
+		public int Direction;
 	}
 
 	/// <summary>A fragment flying off a broken object.</summary>
@@ -95,7 +96,7 @@ public sealed partial class ForgeEditor
 			return;
 		double[][] directions = [[0, -0.8], [-1, 0.2], [0, 1.2], [1, 0.2]];
 		var d = directions[_playDir];
-		var thrown = new PlayThrown { Type = _playCarrying, StartX = PlayX, StartY = PlayY - 32 };
+		var thrown = new PlayThrown { Type = _playCarrying, StartX = PlayX, StartY = PlayY - 32, Direction = _playDir };
 		thrown.EndX = thrown.StartX;
 		thrown.EndY = thrown.StartY;
 		for (var step = 1; step <= 9; step++)
@@ -103,7 +104,7 @@ public sealed partial class ForgeEditor
 			thrown.EndX = thrown.StartX + d[0] * 16 * step;
 			thrown.EndY = thrown.StartY + d[1] * 16 * step;
 			var tile = level.TileTypeAt(thrown.EndX, thrown.EndY);
-			if (tile is 21 or 22)
+			if (tile is 20 or 22)
 				break;
 		}
 		var reach = Math.Sqrt((thrown.EndX - thrown.StartX) * (thrown.EndX - thrown.StartX) + (thrown.EndY - thrown.StartY) * (thrown.EndY - thrown.StartY));
@@ -119,7 +120,14 @@ public sealed partial class ForgeEditor
 		foreach (var thrown in _playThrows)
 		{
 			thrown.Age += dt;
-			if (thrown.Age < thrown.Time)
+			var part = Math.Min(1, thrown.Age / thrown.Time);
+			var (x, y) = (thrown.StartX + (thrown.EndX - thrown.StartX) * part, thrown.StartY + (thrown.EndY - thrown.StartY) * part);
+			if (_scriptWorld is { } world && world.PeltMonster(x / 16 - world.Corner.Column * 64, y / 16 - world.Corner.Row * 64, thrown.Direction, thrown.Type == "bush" ? 0x105 : 0))
+			{
+				SpawnPlayLeaps(x, y, thrown.Type);
+				PlaySoundNamed("crush.wav", 1);
+			}
+			else if (thrown.Age < thrown.Time)
 			{
 				throws.Add(thrown);
 			}

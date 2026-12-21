@@ -94,7 +94,7 @@ public sealed partial class ForgeEditor
 							break;
 					}
 				}
-				c.Stroke(At(PlayX - 8, PlayY, PlayX + 8, PlayY + 14), 1, new Rgba(0, 255, 0, 230));
+				c.Stroke(At(PlayX - 16, PlayY - 9, PlayX + 16, PlayY + 23), 1, new Rgba(0, 255, 0, 230));
 			}
 			foreach (var item in level.Level.Objects)
 			{

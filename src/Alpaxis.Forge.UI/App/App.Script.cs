@@ -115,6 +115,7 @@ public sealed partial class ForgeEditor
 		if (Active < 0 || Active >= Docs.Count || Docs[Active] != doc)
 			return;
 		var area = RectI.From(r.Min.X, y, r.Max.X, r.Max.Y - statusH);
+		c.MarkRect("script.editor", area);
 		c.Fill(area, new Rgba(0x1e, 0x1e, 0x1e));
 		if (LayoutScriptEditor(c, area, sd))
 		{

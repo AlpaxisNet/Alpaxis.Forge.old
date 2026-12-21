@@ -100,6 +100,7 @@ public sealed partial class ForgeEditor
 			m.Image ??= new InputState();
 			m.ImageText = c.InputSized(m.Image, ir, m.ImageText, "", 11, 4).Text;
 			c.Stroke(ir, 1, new Rgba(0x55, 0x55, 0x55));
+			c.MarkRect("npc.image", ir);
 		}
 		var footerH = c.Dp(41);
 		var fy = r.Max.Y - 2 - footerH;

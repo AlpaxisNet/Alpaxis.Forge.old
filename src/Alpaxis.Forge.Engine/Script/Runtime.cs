@@ -679,6 +679,7 @@ public static class ScriptEvaluators
     private static double IsIn(ScriptScope scope, ScriptNode node)
     {
         ScriptNode set = node.Parts[1]!;
+        if (set.Operation?.Name == "getflagkeys") ScriptValues.Value(set);
         IReadOnlyList<double> members = scope.Find(set, false) is { IsArray: true } array ? array.Elements : set.Items is { } items ? items.Select(ScriptValues.Value).ToList() : new[] { ScriptValues.Value(set) };
         return ScriptValues.IsIn(Elements(node.Parts[0]!), value => members.ToList().FindIndex(member => Math.Abs(member - value) < Closeness));
     }
@@ -705,6 +706,7 @@ public static class ScriptEvaluators
     public static void AssignVariable(ScriptScope scope, ScriptCell? cell, ScriptNode? index, ScriptNode? value)
     {
         if (cell is null) return;
+        if (value?.Operation?.Name == "getflagkeys") ScriptValues.Value(value);
         IReadOnlyList<double>? copy = value is null ? null : Members(scope, value);
         if (copy is not null)
         {
@@ -776,6 +778,123 @@ public sealed class ScriptFlow
     {
         if (index < 0 || index >= blocks.Count) Stopped = true;
         else if (blocks[index] is { } block) Position = restart ? block.Restart : block.End;
+    }
+}
+
+/// <summary>The debugger's hold on running scripts, shared by all of them as in the original (hook at 0x55BE40, buttons at 0x4BDAFC to 0x4BE0F8): while one script is held no other runs a statement.</summary>
+public sealed class ScriptDebugger
+{
+    private enum Press { None, Next, Over }
+
+    private readonly HashSet<(string Source, int Line)> _once = new();
+    private readonly HashSet<(object Owner, int Line)> _set = new();
+    private (ScriptInterpreter Script, int Line)? _resumed;
+    private Press _press;
+    private int _shown;
+
+    public static ScriptDebugger Shared { get; } = new();
+    public ScriptInterpreter? Held { get; private set; }
+    public bool Paused => Held is not null;
+    public bool StopNextScript { get; set; }
+    public event Action? Changed;
+
+    public static string Key(string script) => script.Replace("\r", "").Replace('\n', '\u00A7');
+
+    public void Next()
+    {
+        if (Paused) _press = Press.Next;
+    }
+
+    /// <summary>Like Next, but runs a call or a whole branch or loop and stops after it.</summary>
+    public void Over()
+    {
+        if (Paused) _press = Press.Over;
+    }
+
+    public void Run()
+    {
+        if (Held is null) return;
+        _resumed = (Held, Held.Flow.Position);
+        (Held, _press) = (null, Press.None);
+        Changed?.Invoke();
+    }
+
+    public void StopNextCall(string script)
+    {
+        if (!_once.Remove((Key(script), 0))) _once.Add((Key(script), 0));
+    }
+
+    /// <summary>A click beside a line sets or clears its breakpoint (original 0x4BDA28).</summary>
+    public void Toggle(object owner, string script, int line)
+    {
+        _once.Remove((Key(script), line));
+        if (!_set.Remove((owner, line))) _set.Add((owner, line));
+        Changed?.Invoke();
+    }
+
+    public bool Breaks(object owner, string script, int line) => _once.Contains((Key(script), line)) || _set.Contains((owner, line));
+
+    public bool Allow(ScriptInterpreter script)
+    {
+        int at = script.Flow.Position;
+        if (Paused)
+        {
+            if (Held != script) return false;
+            if (_press == Press.None)
+            {
+                if (_shown == at) return false;
+                _shown = at;
+                Changed?.Invoke();
+                return false;
+            }
+            Press press = _press;
+            _press = Press.None;
+            if (press == Press.Over && script.Past(at) is { } after)
+            {
+                _once.Add((script.Source, after));
+                Run();
+                _resumed = null;
+            }
+            return true;
+        }
+        if (_resumed == (script, at))
+        {
+            _resumed = null;
+            return true;
+        }
+        if (!_once.Remove((script.Source, at)) && !_set.Contains((script.Owner ?? script, at)) && !(StopNextScript && at == 0)) return true;
+        if (at == 0) StopNextScript = false;
+        (Held, _press, _shown) = (script, Press.None, at);
+        Changed?.Invoke();
+        return false;
+    }
+}
+
+/// <summary>The expression of a statement that a column points at, which the debugger shows the value of.</summary>
+public static class DebuggerWord
+{
+    private const string Delimiters = ",;:-><|!\"\u00A7$%&/\\=?`\u00B4{}+*~'^  ", Brackets = "()[]";
+
+    /// <summary>Widens from the column, counted from one, to the delimiters around it, taking whole brackets with it (original 0x4BE514).</summary>
+    public static string At(string text, int column)
+    {
+        if (column < 1 || column > text.Length || (Delimiters + Brackets).IndexOf(text[column - 1]) >= 0) return "";
+        int start = column, end = column, round = 0, square = 0;
+        for (; start > 1; start--)
+        {
+            char before = text[start - 2];
+            round += before == ')' ? 1 : before == '(' ? -1 : 0;
+            square += before == ']' ? 1 : before == '[' ? -1 : 0;
+            if (round < 0 || square < 0 || round == 0 && square == 0 && Delimiters.IndexOf(before) >= 0) break;
+        }
+        for (round = 0, square = 0; end < text.Length; end++)
+        {
+            char after = text[end];
+            round += after == '(' ? 1 : after == ')' ? -1 : 0;
+            square += after == '[' ? 1 : after == ']' ? -1 : 0;
+            if (round < 0 || square < 0 || round == 0 && square == 0 && Delimiters.IndexOf(after) >= 0) break;
+        }
+        return text.Substring(start - 1, end - start + 1);
     }
 }
 
@@ -853,10 +972,30 @@ public sealed class ScriptInterpreter
         return true;
     }
 
-    /// <summary>Runs until the script is finished or has taken the given number of steps; true when it finished.</summary>
+    public ScriptDebugger? Debugger { get; set; }
+    public string Source { get; set; } = "";
+    public object? Owner { get; set; }
+    public bool Waiting { get; private set; }
+    public IReadOnlyList<ScriptStatement> Statements => compiled.Statements;
+
+    /// <summary>Where a step over the statement ends, for a call, condition or loop.</summary>
+    public int? Past(int index) => index < 0 || index >= compiled.Statements.Count ? null
+        : compiled.Statements[index] is var statement && statement.CallName.Length > 0 ? index + 1
+        : statement.Type is StatementType.If or StatementType.While or StatementType.For ? statement.Target : null;
+
+    /// <summary>Runs until the script is finished, held by the debugger or has taken the given number of steps; true when it finished.</summary>
     public bool Run(int steps)
     {
-        for (; steps > 0 && Step(); steps--) { }
+        Waiting = false;
+        for (; steps > 0 && !Finished; steps--)
+        {
+            if (Debugger?.Allow(this) == false)
+            {
+                Waiting = true;
+                return false;
+            }
+            Step();
+        }
         return Finished;
     }
 
@@ -2709,6 +2848,9 @@ public static class ScriptValues
 public sealed class ScriptVariables
 {
     private readonly Dictionary<string, ScriptCell> cells = new();
+
+    /// <summary>Every variable made, in the order made.</summary>
+    public IReadOnlyCollection<ScriptCell> All => cells.Values;
 
     /// <summary>The variable of the name; one is made empty when it is missing and making is asked for, otherwise null (original 0x57DE20).</summary>
     public ScriptCell? Find(string name, bool makeMissing)

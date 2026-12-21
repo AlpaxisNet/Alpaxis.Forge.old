@@ -49,6 +49,11 @@ public sealed partial class ForgeEditor
 			CloseModals();
 			OpenNativeFile();
 		}
+		if (AddButton("defaults", "book", "Open Default - ganis and levels from your working directory", ShowDefaults))
+		{
+			CloseModals();
+			OpenDefaults();
+		}
 		if (AddButton("save", "save", "Save (Ctrl+S)", false))
 			SaveActive();
 		if (AddButton("saveAs", "save-as", "Save As", false))
@@ -119,6 +124,8 @@ public sealed partial class ForgeEditor
 			if (AddButton("exportAnim", "npc-export", "Export Animation (GIF / MP4 / WebM)", ShowGaniExport))
 				OpenGaniExport();
 		}
+		if (Host is IMotionHost && AddButton("importMotion", "user", "Import Motion - make a gani from a video of a person", Active >= 0 && Docs[Active].Kind == DocKind.Motion))
+			OpenMotion();
 		if (level is not null)
 		{
 			var playWidth = c.Dp(65);

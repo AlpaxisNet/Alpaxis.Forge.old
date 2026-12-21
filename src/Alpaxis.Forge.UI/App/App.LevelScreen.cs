@@ -6,6 +6,7 @@ using System.Linq;
 using Alpaxis.Forge.Editing;
 using Alpaxis.Forge.Geometry;
 using Alpaxis.Forge.Imaging;
+using Alpaxis.Forge.Levels;
 using Alpaxis.Forge.Text;
 using Alpaxis.Forge.Theme;
 using Alpaxis.Forge.UI.Toolkit;
@@ -102,14 +103,14 @@ public sealed partial class ForgeEditor
 			level.Tool = EditTool.Fill;
 		Separator();
 		if (Add("editLinks", "link", "Edit Links", false))
-			_status = "Select a link to edit";
+			EditSelected(level, LevelObjectKind.Link, "link");
 		if (Add("newLink", "link-plus", "Add Link at Selection", false))
-			_status = "Link created";
+			AddAtSelection(level, "placeLink", "Link");
 		Separator();
 		if (Add("editSigns", "sign", "Edit Signs", false))
-			_status = "Select a sign to edit";
+			EditSelected(level, LevelObjectKind.Sign, "sign");
 		if (Add("newSign", "sign-plus", "Add Sign at Selection", false))
-			_status = "Sign created";
+			AddAtSelection(level, "placeSign", "Sign");
 		Separator();
 		if (Add("undo", "undo", "Undo (Ctrl+Z)", false))
 			level.Undo();

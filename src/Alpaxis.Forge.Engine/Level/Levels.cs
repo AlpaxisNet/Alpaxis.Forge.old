@@ -1185,6 +1185,10 @@ public sealed record GaniFlicker(string Image, double X, double Y, int Columns, 
 public sealed class GaniAttachment
 {
     private readonly List<(int Frame, double X, double Y)> _picture = new(), _text = new();
+    private readonly List<(int Frame, bool Shown)> _pictureShown = new(), _textShown = new();
+    private readonly List<(int Frame, string File)> _sounds = new();
+    private int _soundFrame = -1;
+    private string _soundFile = "";
 
     public string Image { get; private set; } = "";
     public (int X, int Y, int Width, int Height) Source { get; private set; }
@@ -1192,31 +1196,104 @@ public sealed class GaniAttachment
     public string Font { get; private set; } = "";
     public int Size { get; private set; }
     public int Colour { get; private set; }
+    /// <summary>The text actor's bold, italic, underline, strikeout, shaded, centered and rightaligned values.</summary>
+    public bool Bold { get; private set; }
+    public bool Italic { get; private set; }
+    public bool Underline { get; private set; }
+    public bool Strikeout { get; private set; }
+    public bool Shaded { get; private set; }
+    public bool Centered { get; private set; }
+    public bool RightAligned { get; private set; }
+    /// <summary>The text actor's zoom value, one when not given.</summary>
+    public double Zoom { get; private set; } = 1;
+    /// <summary>The picture actor's zoom value, one when not given.</summary>
+    public double PictureZoom { get; private set; } = 1;
+    /// <summary>The actor's layer against its owner's: the layer value less one when it is 0 to 3, else 0 (original 0x570F4C-0x570F73).</summary>
+    public int Layer { get; private set; }
+
+    /// <summary>The layer at a frame, from the last key frame at or before it that gives one from 0 to 3, else the one read first.</summary>
+    public int LayerAt(int frame) => WholeNumber.TryRead(LooksAt(frame).GetValueOrDefault("layer"), out int level) && level is >= 0 and <= 3 ? _layerNow = level - 1 : _layerNow;
+    private int _layerNow;
+    /// <summary>Whether this is a CHAR actor, a character the gani shows beside its owner.</summary>
+    public bool IsCharacter { get; private set; }
+    /// <summary>A CHAR actor's values as last given by a key frame: ani, head, body, sword, shield, horse, chat and dir (original 0x5710C6-0x5713B7).</summary>
+    public Dictionary<string, string> CharacterLooks { get; } = new();
+    private readonly List<(int Frame, string Name, string Value)> _looks = new();
+    private readonly List<(int Frame, string Image, (int X, int Y, int Width, int Height) Source)> _pieces = new();
+
+    /// <summary>The picture actor's sprite at a frame: the one of the last key frame at or before it that names one, else the first given.</summary>
+    public (string Image, (int X, int Y, int Width, int Height) Source) PieceAt(int frame) => _pieces.LastOrDefault(piece => piece.Frame <= frame % Frames) is { Image: not null } found ? _pieceNow = (found.Image, found.Source) : _pieceNow;
+    private (string Image, (int X, int Y, int Width, int Height) Source) _pieceNow = ("", default);
+
+    /// <summary>A text actor's text at a frame: the one of the last key frame at or before it that names one, else the last one taken, none at first (original 0x5717D4).</summary>
+    public string WordsAt(int frame) => LooksAt(frame).TryGetValue("text", out string? words) ? _wordsNow = words : _wordsNow;
+    private string _wordsNow = "";
+
+    /// <summary>A CHAR actor's values at a frame: for each name the value of the last key frame at or before it that gives one.</summary>
+    public Dictionary<string, string> LooksAt(int frame)
+    {
+        Dictionary<string, string> looks = new();
+        foreach ((int at, string name, string value) in _looks) if (at <= frame % Frames) looks[name] = value;
+        foreach ((string name, string value) in _kept) looks.TryAdd(name, value);
+        _kept = looks.Where(pair => pair.Key != "chat").ToDictionary(pair => pair.Key, pair => pair.Value);
+        return looks;
+    }
+    private Dictionary<string, string> _kept = new();
     public int Frames { get; private set; } = 1;
 
-    /// <summary>Reads the sprite, the frame count and the key frames of the first sprite and text actors; nothing without a text.</summary>
+    /// <summary>Reads the sprite, the frame count, the key frames of the sprite and text actors and the sound actors; nothing when none is there.</summary>
+    /// <summary>Each actor of the gani read on its own with the lines outside the actors (original 0x570CAC runs every actor of the list).</summary>
+    public static List<GaniAttachment> ReadAll(IEnumerable<string> lines)
+    {
+        List<string> shared = new(), actor = new();
+        List<GaniAttachment> found = new();
+        bool inside = false;
+        foreach (string line in lines)
+        {
+            string word = line.TrimStart().Split(' ', '\t')[0];
+            if (word == "ACTOR") (inside, actor) = (true, new() { line });
+            else if (word == "ACTOREND" && inside) { inside = false; if (Read(shared.Concat(actor)) is { } read) found.Add(read); }
+            else (inside ? actor : shared).Add(line);
+        }
+        return found;
+    }
+
     public static GaniAttachment? Read(IEnumerable<string> lines)
     {
         GaniAttachment movie = new();
         Dictionary<int, (string, int, int, int, int)> sprites = new();
         List<(int, double, double)>? keys = null;
+        List<(int, bool)>? shown = null;
+        bool sound = false;
         foreach (string line in lines)
         {
             string[] words = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
             if (words.Length == 0) continue;
             if (words[0] == "SPRITE" && words.Length >= 7) sprites[int.Parse(words[1])] = (words[2], int.Parse(words[3]), int.Parse(words[4]), int.Parse(words[5]), int.Parse(words[6]));
             else if (words[0] == "FRAMES") movie.Frames = Math.Max(1, int.Parse(words[1]));
-            else if (words[0] == "ACTOR") keys = words[1] == "TEXT" ? movie._text : movie._picture;
+            else if (words[0] == "ACTOR" && words.Length > 1 && words[1] == "CHAR") (keys, shown, sound, movie.IsCharacter) = (movie._picture, movie._pictureShown, false, true);
+            else if (words[0] == "ACTOR") (keys, shown, sound) = words[1] == "SOUND" ? (new List<(int, double, double)>(), null, true) : words[1] == "TEXT" ? (movie._text, movie._textShown, false) : (movie._picture, movie._pictureShown, false);
             else if (words[0] == "FRAME" && keys is not null && words.Length >= 3)
             {
                 Dictionary<string, string> values = line.TrimStart()[(line.TrimStart().IndexOf(words[1], 5, StringComparison.Ordinal) + words[1].Length)..].Trim().Split(',').Select(pair => pair.Split('=', 2)).Where(pair => pair.Length == 2).ToDictionary(pair => pair[0], pair => pair[1]);
-                double Number(string name) => values.TryGetValue(name, out string? text) ? double.Parse(text, System.Globalization.CultureInfo.InvariantCulture) : 0;
-                keys.Add((int.Parse(words[1]), Number("dx"), Number("dy")));
+                double Number(string name) => values.TryGetValue(name, out string? text) && WholeNumber.TryRead(text, out int whole) ? whole : 0;
+                double Decimal(string name) => values.TryGetValue(name, out string? text) && double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double value) ? value : 0;
+                if (sound && keys.Count == 0) movie._soundFrame = int.Parse(words[1]);
+                if (sound && values.TryGetValue("file", out string? played)) movie._sounds.Add((int.Parse(words[1]), played.Trim()));
+                if (sound || values.ContainsKey("dx")) keys.Add((int.Parse(words[1]), Number("dx"), Number("dy")));
+                if (values.TryGetValue("visible", out string? visible)) shown?.Add((int.Parse(words[1]), visible.ToLowerInvariant() == "true"));
+                if (!movie.IsCharacter && values.TryGetValue("sprite #", out string? chosen) && int.TryParse(chosen.Trim(), out int number) && sprites.TryGetValue(number, out (string, int, int, int, int) piece)) movie._pieces.Add((int.Parse(words[1]), piece.Item1, (piece.Item2, piece.Item3, piece.Item4, piece.Item5)));
                 if (values.TryGetValue("sprite #", out string? sprite) && sprites.TryGetValue(int.Parse(sprite), out (string, int, int, int, int) found)) (movie.Image, movie.Source) = (found.Item1, (found.Item2, found.Item3, found.Item4, found.Item5));
-                if (values.TryGetValue("text", out string? words2)) (movie.Text, movie.Font, movie.Size, movie.Colour) = (words2, values.GetValueOrDefault("font", ""), (int)Number("fontsize"), Convert.ToInt32(values.GetValueOrDefault("color", "FFFFFF"), 16));
+                if (!movie.IsCharacter) foreach (string name in new[] { "text", "color", "font", "zoom", "layer", "bold", "italic", "underline", "strikeout", "shaded", "centered", "rightaligned", "wordwrap" }) if (values.TryGetValue(name, out string? said)) movie._looks.Add((int.Parse(words[1]), name, said.Trim()));
+                if (values.TryGetValue("text", out string? words2)) (movie.Text, movie.Font, movie.Size, movie.Colour) = (words2, values.GetValueOrDefault("font", ""), 24, Convert.ToInt32(values.GetValueOrDefault("color", "FFFFFF"), 16));
+                if (values.ContainsKey("text")) (movie.Bold, movie.Italic, movie.Underline, movie.Strikeout, movie.Shaded, movie.Centered, movie.RightAligned) = (Flag(values, "bold"), Flag(values, "italic"), Flag(values, "underline"), Flag(values, "strikeout"), Flag(values, "shaded"), Flag(values, "centered"), Flag(values, "rightaligned"));
+                if (values.TryGetValue("layer", out string? layer) && int.TryParse(layer.Trim(), out int level) && level is >= 0 and <= 3) movie.Layer = level - 1;
+                if (movie.IsCharacter) foreach (string name in new[] { "ani", "head", "body", "sword", "shield", "horse", "chat", "dir", "playerlook", "layer" }.Concat(values.Keys.Where(key => System.Text.RegularExpressions.Regex.IsMatch(key, "^(attr|param)[0-9]+$")))) if (values.TryGetValue(name, out string? look)) { movie.CharacterLooks[name] = look.Trim(); movie._looks.Add((int.Parse(words[1]), name, look.Trim())); }
+                if (values.ContainsKey("text") && values.ContainsKey("zoom")) movie.Zoom = Decimal("zoom");
+                if (!sound && keys == movie._picture && values.ContainsKey("zoom")) movie.PictureZoom = Decimal("zoom");
             }
         }
-        return movie.Text.Length > 0 ? movie : null;
+        return movie.Text.Length > 0 || movie.Image.Length > 0 || movie._sounds.Count > 0 || movie.IsCharacter ? movie : null;
     }
 
     /// <summary>Where the picture is at a frame, between the key frames around it.</summary>
@@ -1225,41 +1302,100 @@ public sealed class GaniAttachment
     /// <summary>Where the text is at a frame.</summary>
     public (double X, double Y) TextAt(int frame) => At(_text, frame % Frames);
 
+    /// <summary>Whether the picture shows at a frame: the visible value of the last key frame at or before it that names one, hidden when none does (original 0x571020-0x571063).</summary>
+    public bool PictureShown(int frame) => Shown(_pictureShown, frame % Frames);
+
+    /// <summary>Whether the text shows at a frame, the same way.</summary>
+    public bool TextShown(int frame) => Shown(_textShown, frame % Frames);
+
+    private static bool Flag(Dictionary<string, string> values, string name) => values.TryGetValue(name, out string? text) && text.ToLowerInvariant() == "true";
+
+    /// <summary>The sound a sound actor plays at a frame: on its first key frame only, the file the latest earlier key named, so none on the first time through (original 0x570F90 to 0x571019, file kept at 0x5717A5).</summary>
+    public IEnumerable<string> SoundsAt(int frame)
+    {
+        string played = frame % Frames == _soundFrame ? _soundFile : "";
+        if (_sounds.LastOrDefault(sound => sound.Frame <= frame % Frames) is { File: not null } named) _soundFile = named.File;
+        return played.Length > 0 ? new[] { played } : Array.Empty<string>();
+    }
+
+    private static bool Shown(List<(int Frame, bool Shown)> keys, int frame) => keys.LastOrDefault(key => key.Frame <= frame).Shown;
+
     private static (double, double) At(List<(int Frame, double X, double Y)> keys, int frame)
     {
         if (keys.Count == 0) return default;
         int next = keys.FindIndex(key => key.Frame > frame);
-        if (next <= 0) return next < 0 ? (keys[^1].X, keys[^1].Y) : (keys[0].X, keys[0].Y);
+        if (next <= 0) return next < 0 ? (keys[^1].X, keys[^1].Y) : default;
         (int Frame, double X, double Y) from = keys[next - 1], to = keys[next];
-        double part = (double)(frame - from.Frame) / (to.Frame - from.Frame);
-        return (from.X + (to.X - from.X) * part, from.Y + (to.Y - from.Y) * part);
+        return (from.X + Coordinates.Floor((frame - from.Frame) * (to.X - from.X) / (to.Frame - from.Frame)), from.Y + Coordinates.Floor((frame - from.Frame) * (to.Y - from.Y) / (to.Frame - from.Frame)));
     }
 }
 
-/// <summary>The words of a rich text file, without its formatting.</summary>
+/// <summary>A stretch of rich text in one look; the size is in half points and the colour is 0xRRGGBB, or -1 for the reader's own.</summary>
+public sealed record RichRun(string Text, string Font, int Size, bool Bold, bool Italic, bool Underline, int Color);
+
+/// <summary>Reading a rich text file.</summary>
 public static class RichText
 {
-    private static readonly HashSet<string> Hidden = new() { "fonttbl", "colortbl", "stylesheet", "info", "pict", "listtable", "listoverridetable", "rsidtbl", "themedata", "datastore", "latentstyles", "header", "footer", "pntext", "listtext" };
+    private static readonly HashSet<string> Hidden = new() { "fonttbl", "colortbl", "stylesheet", "info", "pict", "listtable", "listoverridetable", "rsidtbl", "themedata", "datastore", "latentstyles", "header", "footer" };
+    private static readonly Dictionary<string, string> Symbols = new() { ["par"] = "\n", ["line"] = "\n", ["tab"] = "\t", ["lquote"] = "\u2018", ["rquote"] = "\u2019", ["ldblquote"] = "\u201C", ["rdblquote"] = "\u201D", ["bullet"] = "\u2022", ["endash"] = "\u2013", ["emdash"] = "\u2014" };
+    private const string Tokens = @"\\'([0-9a-fA-F]{2})|\\([a-zA-Z]+)(-?\d+)? ?|\\([^a-zA-Z])|([{}])|[\r\n]+|([^\\{}\r\n]+)";
 
-    /// <summary>Groups that only describe the document are left out; paragraph and line breaks, tabs and escaped characters are kept.</summary>
-    public static string Plain(string rich)
+    public static string Plain(string rich) => string.Concat(Runs(rich).Select(run => run.Text));
+
+    /// <summary>Groups that only describe the document are left out; breaks, tabs, escaped characters and each stretch's font, size, weight, slant, underline and colour are kept.</summary>
+    public static IReadOnlyList<RichRun> Runs(string rich)
     {
+        Dictionary<int, string> fonts = new();
+        foreach (System.Text.RegularExpressions.Match font in System.Text.RegularExpressions.Regex.Matches(rich, @"\{\\f(\d+)(?:\\[a-z]+-?\d* ?|\{[^{}]*\})*([^\\{};]+);\}")) fonts.TryAdd(int.Parse(font.Groups[1].Value), font.Groups[2].Value.Trim());
+        List<int> colors = new();
+        System.Text.RegularExpressions.Match table = System.Text.RegularExpressions.Regex.Match(rich, @"\{\\colortbl([^{}]*)\}");
+        if (table.Success)
+            foreach (string entry in table.Groups[1].Value.Split(';'))
+            {
+                int Part(string name) => System.Text.RegularExpressions.Regex.Match(entry, @"\\" + name + @"(\d+)") is { Success: true } part ? int.Parse(part.Groups[1].Value) : 0;
+                colors.Add(entry.Contains("\\red") ? Part("red") << 16 | Part("green") << 8 | Part("blue") : -1);
+            }
+        int standard = System.Text.RegularExpressions.Regex.Match(rich, @"\\deff(\d+)") is { Success: true } chosen ? int.Parse(chosen.Groups[1].Value) : 0;
+        RichRun plain = new("", fonts.GetValueOrDefault(standard, ""), 24, false, false, false, -1), look = plain;
+        List<RichRun> runs = new();
         System.Text.StringBuilder words = new();
-        Stack<bool> outer = new();
+        Stack<(bool Hidden, RichRun Look)> outer = new();
         bool hidden = false;
-        foreach (System.Text.RegularExpressions.Match part in System.Text.RegularExpressions.Regex.Matches(rich, @"\\'([0-9a-fA-F]{2})|\\([a-zA-Z]+)(-?\d+)? ?|\\([^a-zA-Z])|([{}])|[\r\n]+|([^\\{}\r\n]+)"))
+        void Flush()
         {
-            if (part.Groups[5].Value == "{") outer.Push(hidden);
-            else if (part.Groups[5].Value == "}") hidden = outer.Count > 0 && outer.Pop();
-            else if (part.Groups[4].Value == "*" || Hidden.Contains(part.Groups[2].Value)) hidden = true;
+            if (words.Length > 0) runs.Add(look with { Text = words.ToString() });
+            words.Clear();
+        }
+        void Set(RichRun next)
+        {
+            if (next != look) Flush();
+            look = next;
+        }
+        foreach (System.Text.RegularExpressions.Match part in System.Text.RegularExpressions.Regex.Matches(rich, Tokens))
+        {
+            string word = part.Groups[2].Value, number = part.Groups[3].Value;
+            if (part.Groups[5].Value == "{") outer.Push((hidden, look));
+            else if (part.Groups[5].Value == "}" && outer.Count > 0)
+            {
+                (hidden, RichRun before) = outer.Pop();
+                Set(before);
+            }
+            else if (part.Groups[4].Value == "*" || Hidden.Contains(word)) hidden = true;
             else if (hidden) continue;
             else if (part.Groups[1].Success) words.Append((char)Convert.ToInt32(part.Groups[1].Value, 16));
-            else if (part.Groups[2].Value is "par" or "line") words.Append('\n');
-            else if (part.Groups[2].Value == "tab") words.Append('\t');
+            else if (Symbols.TryGetValue(word, out string? symbol)) words.Append(symbol);
             else if (part.Groups[4].Value is "\\" or "{" or "}") words.Append(part.Groups[4].Value);
             else if (part.Groups[6].Success) words.Append(part.Groups[6].Value);
+            else if (word == "plain") Set(plain);
+            else if (word == "b") Set(look with { Bold = number != "0" });
+            else if (word == "i") Set(look with { Italic = number != "0" });
+            else if (word is "ul" or "ulnone") Set(look with { Underline = word == "ul" && number != "0" });
+            else if (word == "fs" && int.TryParse(number, out int size)) Set(look with { Size = size });
+            else if (word == "f" && int.TryParse(number, out int face)) Set(look with { Font = fonts.GetValueOrDefault(face, plain.Font) });
+            else if (word == "cf" && int.TryParse(number, out int color)) Set(look with { Color = color >= 0 && color < colors.Count ? colors[color] : -1 });
         }
-        return words.ToString();
+        Flush();
+        return runs;
     }
 }
 
@@ -1293,6 +1429,9 @@ public static class OpponentPictures
         (0, 0, 44, 66, 22, 30), (44, 0, 44, 66, 22, 30), (88, 0, 44, 64, 22, 32), (132, 0, 44, 50, 22, 30), (0, 66, 52, 58, 36, 34),
         (52, 66, 24, 26, 12, 10), (52, 92, 32, 34, 16, 18), (84, 64, 44, 66, 22, 30), (132, 50, 44, 65, 22, 30), (132, 115, 44, 56, 22, 30),
     };
+
+    /// <summary>Whether placing a baddy of the kind opens its dialog (original 0x51B1BE).</summary>
+    public static bool Speaks(int kind) => kind is < 4 or >= 7;
 
     /// <summary>Whether the point is on the chest's part of the picture (original 0x517D34).</summary>
     public static bool Chest(double x, double y) => y >= 0xAF && x >= 0x58;
@@ -3715,4 +3854,15 @@ public static class BaddyPictures
     private static readonly string[] Names = { "baddygray.png", "baddyblue.png", "baddyred.png", "baddyblue.png", "baddygray.png", "baddyhare.png", "baddyoctopus.png", "baddygold.png", "baddylizardon.png", "baddydragon.png" };
 
     public static string Of(int kind) => Names[Math.Clamp(kind, 0, Names.Length - 1)];
+}
+
+/// <summary>Reads a whole number as Delphi's StrToInt does: leading spaces, a sign, or $ for hexadecimal (original 0x408D7C).</summary>
+public static class WholeNumber
+{
+    /// <summary>Whether the text is such a number, and its value.</summary>
+    public static bool TryRead(string? text, out int value)
+    {
+        string number = (text ?? "").TrimStart();
+        return number.StartsWith('$') ? int.TryParse(number[1..], System.Globalization.NumberStyles.AllowHexSpecifier, System.Globalization.CultureInfo.InvariantCulture, out value) : int.TryParse(number, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out value);
+    }
 }

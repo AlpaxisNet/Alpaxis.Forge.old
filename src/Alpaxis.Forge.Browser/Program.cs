@@ -20,6 +20,7 @@ namespace Alpaxis.Forge.Browser;
 internal static partial class Program
 {
 	internal const string BundleFolder = "/bundle";
+	internal const string WorkspaceFolder = "/workspace";
 
 	private static async Task Main()
 	{
@@ -74,7 +75,7 @@ internal sealed class MemoryStorage : IForgeStorage
 {
 	private readonly Dictionary<string, byte[]> _files = new(StringComparer.Ordinal);
 
-	public Task<byte[]?> ReadAsync(string path, CancellationToken cancel = default) => Task.FromResult(_files.TryGetValue(path, out var data) ? data : null);
+	public Task<byte[]?> ReadAsync(string path, CancellationToken cancel = default) => Task.FromResult(_files.TryGetValue(path, out var data) ? data : System.IO.File.Exists(path) ? AssetCatalog.TryReadFile(path) : null);
 
 	public Task WriteAsync(string path, byte[] content, CancellationToken cancel = default)
 	{
@@ -105,7 +106,7 @@ internal sealed class MemoryStorage : IForgeStorage
 		return Task.FromResult(false);
 	}
 
-	public Task<bool> ExistsAsync(string path, CancellationToken cancel = default) => Task.FromResult(_files.ContainsKey(path));
+	public Task<bool> ExistsAsync(string path, CancellationToken cancel = default) => Task.FromResult(_files.ContainsKey(path) || System.IO.File.Exists(path));
 }
 
 internal sealed partial class BrowserHost(ForgeSurface surface) : IForgeHost
@@ -119,6 +120,8 @@ internal sealed partial class BrowserHost(ForgeSurface surface) : IForgeHost
 	public string CurrentFolder => "";
 
 	public bool CanResize => false;
+
+	private const int FolderBatch = 32;
 
 	public bool CanChooseFolder => false;
 
@@ -157,7 +160,29 @@ internal sealed partial class BrowserHost(ForgeSurface surface) : IForgeHost
 		return new PickedFile(file.Name, "", content);
 	}
 
-	public Task<string?> PickFolderAsync() => Task.FromResult<string?>(null);
+	public async Task<string?> PickFolderAsync(Action<string>? report = null)
+	{
+		var count = await PickFolder(".png .gif .jpg .jpeg .bmp .gani .nw .graal .zelda .gmap .npc .txt .wav .mp3 .ogg .ttf .otf").ConfigureAwait(true);
+		if (count < 0)
+			return null;
+		if (count == 0)
+			throw new InvalidOperationException("That folder has no images, ganis, sounds or levels.");
+		if (System.IO.Directory.Exists(Program.WorkspaceFolder))
+			System.IO.Directory.Delete(Program.WorkspaceFolder, true);
+		var root = FolderFileName(0).Split('/')[0];
+		for (var start = 0; start < count; start += FolderBatch)
+		{
+			report?.Invoke($"Reading files: {start} of {count}");
+			await ReadFolderFiles(start, FolderBatch).ConfigureAwait(true);
+			for (var index = start; index < Math.Min(start + FolderBatch, count); index++)
+			{
+				var path = Program.WorkspaceFolder + "/" + FolderFileName(index);
+				System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
+				System.IO.File.WriteAllBytes(path, TakeFolderFile(index - start));
+			}
+		}
+		return Program.WorkspaceFolder + "/" + root;
+	}
 
 	public Task<UpdateOffer?> CheckForUpdateAsync() => Task.FromResult<UpdateOffer?>(null);
 
@@ -198,6 +223,18 @@ internal sealed partial class BrowserHost(ForgeSurface surface) : IForgeHost
 		using var client = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(20) };
 		return await client.GetByteArrayAsync(url).ConfigureAwait(true);
 	}
+
+	[JSImport("globalThis.forgePickFolder")]
+	private static partial Task<int> PickFolder(string extensions);
+
+	[JSImport("globalThis.forgeFolderName")]
+	private static partial string FolderFileName(int index);
+
+	[JSImport("globalThis.forgeFolderRead")]
+	private static partial Task ReadFolderFiles(int start, int count);
+
+	[JSImport("globalThis.forgeFolderTake")]
+	private static partial byte[] TakeFolderFile(int index);
 
 	[JSImport("globalThis.forgeStoreGet")]
 	private static partial string? LoadValue(string key);

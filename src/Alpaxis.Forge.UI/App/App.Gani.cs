@@ -75,6 +75,17 @@ public sealed partial class ForgeEditor
 		return dir < 0 || dir > 3 ? 2 : dir;
 	}
 
+	/// <summary>Gives a single-direction animation four directions; those without sprites start as copies of the one it has.</summary>
+	public static void GaniFourDirections(Animation animation, GaniView view)
+	{
+		foreach (var frame in animation.Frames)
+			for (var dir = 1; dir < 4; dir++)
+				if (frame.Dirs[dir].Count == 0)
+					frame.Dirs[dir] = [.. frame.Dirs[0].Select(piece => piece.Clone())];
+		animation.SingleDir = false;
+		view.Dir = 2;
+	}
+
 	/// <summary>The first sprite of an animation, or -1.</summary>
 	public static int FirstSprite(Animation animation) => animation.Order.Count > 0 ? animation.Order[0] : -1;
 

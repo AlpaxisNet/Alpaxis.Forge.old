@@ -101,14 +101,27 @@ public sealed partial class ForgeEditor
 			await OpenFileDataAsync(picked.Name, picked.Path, picked.Content).ConfigureAwait(true);
 	});
 
+	private string _folderProgress = "";
+
 	private void ChooseWorkingDirectory() => Fire(async () =>
 	{
-		var folder = await Host.PickFolderAsync().ConfigureAwait(true);
+		string? folder;
+		try
+		{
+			folder = await Host.PickFolderAsync(progress =>
+			{
+				_status = _folderProgress = progress;
+				Host.RequestFrame();
+			}).ConfigureAwait(true);
+		}
+		finally
+		{
+			_folderProgress = "";
+		}
 		if (string.IsNullOrEmpty(folder))
 			return;
 		SetWorkingDirectory(folder);
-		SaveSettings();
-		_status = "Working directory: " + folder;
+		_status = "Working directory: " + (Host.CanChooseFolder ? folder : GoPath.Base(folder));
 	});
 
 	/// <summary>Saves the active document through the system dialog, naming it after the choice.</summary>
@@ -164,6 +177,11 @@ public sealed partial class ForgeEditor
 
 	private void SaveActive()
 	{
+		if (Active >= 0 && Active < Docs.Count && Docs[Active].Kind == DocKind.Motion)
+		{
+			Fire(SaveMotionSetupAsync);
+			return;
+		}
 		if (ActiveScript(out var scriptOwner) is { } scriptDoc)
 		{
 			SaveScriptDoc(scriptOwner!, scriptDoc);

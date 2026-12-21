@@ -127,6 +127,10 @@ public sealed partial class ForgeEditor
 				tab.Dirty = doc.GaniDirty;
 				tab.Data = animation.Encode();
 			}
+			else if (doc.Kind == DocKind.Motion)
+			{
+				tab.Data = MotionSetup();
+			}
 			else if (doc.Kind == DocKind.Script)
 			{
 				continue;
@@ -272,6 +276,11 @@ public sealed partial class ForgeEditor
 				return true;
 			case DocKind.Particle or DocKind.LevelGen or DocKind.GmapGen or DocKind.Setshape or DocKind.Beautify:
 				OpenDocument(new Doc { Kind = tab.Kind, Title = tab.Title });
+				return true;
+			case DocKind.Motion when Host is IMotionHost:
+				OpenDocument(new Doc { Kind = tab.Kind, Title = tab.Title });
+				if (tab.Data is not null)
+					UseMotionSetup(tab.Data);
 				return true;
 			default:
 				return false;

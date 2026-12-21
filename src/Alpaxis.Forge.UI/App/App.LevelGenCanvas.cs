@@ -328,6 +328,8 @@ public sealed partial class ForgeEditor
 					return true;
 			}
 		}
+		if (kind == DocKind.Motion)
+			return HandleMotionKey(key);
 		if (kind != DocKind.Setshape)
 			return false;
 		var s = _tool.Setshape;

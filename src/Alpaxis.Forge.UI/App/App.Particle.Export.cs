@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Alpaxis.Forge.Geometry;
 using Alpaxis.Forge.Imaging;
+using Alpaxis.Forge.Numerics;
 using Alpaxis.Forge.Particles;
 using Alpaxis.Forge.Theme;
 using Alpaxis.Forge.UI.Drawing;
@@ -342,35 +343,13 @@ public sealed partial class ForgeEditor
 		return GaniExporter.EncodeGif([.. frames.Select(frame => frame.Image)], [.. frames.Select(_ => delay)], true);
 	}
 
-	private static uint[]? crcTable;
-
-	private static uint Crc32(ReadOnlySpan<byte> data)
-	{
-		if (crcTable is null)
-		{
-			var table = new uint[256];
-			for (uint n = 0; n < 256; n++)
-			{
-				var value = n;
-				for (var k = 0; k < 8; k++)
-					value = (value & 1) != 0 ? 0xedb88320 ^ (value >> 1) : value >> 1;
-				table[n] = value;
-			}
-			crcTable = table;
-		}
-		var crc = 0xffffffffu;
-		foreach (var b in data)
-			crc = crcTable[(crc ^ b) & 0xff] ^ (crc >> 8);
-		return ~crc;
-	}
-
 	private static byte[] PngChunk(string type, byte[] data)
 	{
 		var chunk = new byte[12 + data.Length];
 		Be32(data.Length).CopyTo(chunk, 0);
 		System.Text.Encoding.ASCII.GetBytes(type).CopyTo(chunk, 4);
 		data.CopyTo(chunk, 8);
-		Be32((int)Crc32(chunk.AsSpan(4, 4 + data.Length))).CopyTo(chunk, 8 + data.Length);
+		Be32((int)Crc32.Of(chunk.AsSpan(4, 4 + data.Length))).CopyTo(chunk, 8 + data.Length);
 		return chunk;
 	}
 

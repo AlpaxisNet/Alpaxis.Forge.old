@@ -138,6 +138,12 @@ public sealed partial class ForgeEditor
 		var y = start;
 		c.WithClip(panel, () =>
 		{
+			if (c.Button(Bs("settingsTutorial"), RectI.From(content.Min.X, y, Math.Min(content.Max.X, content.Min.X + 130), y + 26), "Show Tutorial", new ButtonOptions { Kind = ButtonKind.Dialog }))
+			{
+				ShowSettings = false;
+				RestartTutorials();
+			}
+			y += 42;
 			Label(y, "Font:");
 			DropdownButton(c, "settingsFont", RectI.From(x, y + 26, right, y + 56), SettingsFontNames[fontIndex], SettingsFontNames, fontIndex, i => UiFont = SettingsFontNames[i]);
 			var alias = UiFontAlias(UiFont);

@@ -557,7 +557,10 @@ public static class PlayerOrder
     }
 
     /// <summary>Compares names ignoring the case of ASCII letters (0x4CFE0C).</summary>
-    public static int CompareNames(ListedPlayer first, ListedPlayer second) => Math.Sign(string.CompareOrdinal(Lower(first.Name), Lower(second.Name)));
+    public static int CompareNames(ListedPlayer first, ListedPlayer second) => CompareNames(first.Name, second.Name);
+
+    /// <summary>Compares two names with only A to Z lowered, character by character (0x4CFE0C).</summary>
+    public static int CompareNames(string first, string second) => Math.Sign(string.CompareOrdinal(Lower(first), Lower(second)));
 
     /// <summary>Puts the larger number first (0x4CFED4).</summary>
     public static int CompareMessageTimes(ListedPlayer first, ListedPlayer second) => second.LastMessageTime.CompareTo(first.LastMessageTime);
@@ -739,5 +742,107 @@ public static class StatusChoiceDrawing
         text((left + TextIndent) & ~1, top + 1, shown);
         icon(index, (left + IconIndent) & ~1, top + 1);
         if (focused) dottedOutline(new[] { (left, top), (right - 1, top), (right - 1, bottom - 1), (left, bottom - 1), (left, top) });
+    }
+}
+
+/// <summary>The tag filter a message passes before its HTML view (original 0x4CBEA0 area, tag table 0x590C9C).</summary>
+public static class MessageHtml
+{
+    private static readonly string[] Tags = { "IMG", "A", "B", "BODY", "BIG", "BLOCKQUOTE", "BR", "CAPTION", "CENTER", "CODE", "DEV", "FONT", "FORM", "H1", "H2", "H3", "H4", "H5", "H6", "HR", "HTML", "I", "INPUT", "LI", "MARQUEE", "OL", "OPTION", "P", "PRE", "SELECT", "SMALL", "SPAN", "STRIKE", "STYLE", "SUB", "SUP", "TABLE", "TBODY", "TD", "TEXTAREA", "TFOOT", "TH", "THEAD", "TR", "TT", "U", "UL" };
+
+    private static readonly string[] Prefixes = { "http://", "www." };
+
+    /// <summary>Where a pattern first appears outside tags, or -1 (original 0x4CB710).</summary>
+    private static int Find(string pattern, string text)
+    {
+        int offset = 0;
+        while (true)
+        {
+            int found = text.IndexOf(pattern, StringComparison.Ordinal), tag = text.IndexOf('<');
+            if (tag < 0 || tag >= found) return found >= 0 ? found + offset : -1;
+            offset += tag;
+            text = text[tag..];
+            int end = text.IndexOf('>');
+            if (end < 0) return -1;
+            text = text[(end + 1)..];
+            offset += end + 1;
+        }
+    }
+
+    /// <summary>Makes each web address outside tags a link opening a new window, shown without its http:// (original 0x4CB830).</summary>
+    public static string Link(string text)
+    {
+        string result = "", rest = text;
+        while (true)
+        {
+            int start = rest.Length;
+            foreach (string prefix in Prefixes) if (Find(prefix, rest) is >= 0 and var at && at < start) start = at;
+            if (start >= rest.Length) return result + rest;
+            result += rest[..start];
+            rest = rest[start..];
+            if (!rest.StartsWith("http://", StringComparison.Ordinal)) rest = "http://" + rest;
+            int end = rest.IndexOfAny(",;!\"(){[]}<> ".ToCharArray());
+            if (end < 0) end = rest.Length;
+            string address = rest[..end];
+            rest = rest[end..];
+            result += "<a href=\"" + address + "\" target=_blank>" + address[7..] + "</a>";
+        }
+    }
+
+    /// <summary>The smilies of smiliesdef.txt lines "text,file": the trimmed text and the found path of the trimmed file; lines without a comma are skipped (original 0x4CAE9C).</summary>
+    public static List<(string Text, string File)> Smilies(IEnumerable<string> lines, Func<string, string> path)
+    {
+        List<(string Text, string File)> smilies = new();
+        foreach (string line in lines)
+            if (line.IndexOf(',') is > 0 and var comma) smilies.Add((line[..comma].Trim(), path(line[(comma + 1)..].Trim())));
+        return smilies;
+    }
+
+    /// <summary>Puts each smiley's picture in place of its text, the earliest first (original 0x4CBA84).</summary>
+    public static string Pictures(string text, IReadOnlyList<(string Text, string File)> smilies)
+    {
+        string result = "", rest = text;
+        while (true)
+        {
+            int start = rest.Length, width = 0;
+            string file = "";
+            foreach ((string shown, string picture) in smilies)
+                if (shown.Length > 0 && rest.IndexOf(shown, StringComparison.Ordinal) is >= 0 and var at && at < start) (start, width, file) = (at, shown.Length, picture);
+            if (file.Length == 0) return result + rest;
+            result += rest[..start] + "<img src=\"file://" + file + "\">";
+            rest = rest[(start + width)..];
+        }
+    }
+
+    /// <summary>The page the message view is written: the lines linked, filtered and given smilies, each ended by a break, in the game font (original 0x4CC278).</summary>
+    public static string Page(IEnumerable<string> lines, string font, bool images, IReadOnlyList<(string Text, string File)> smilies)
+    {
+        string page = "<font face=\"" + font + "\">\n";
+        foreach (string line in lines) page += Pictures(Filter(Link(line), images), smilies) + "<br>\n";
+        return page + "</font>\n";
+    }
+
+    /// <summary>Keeps the text and the listed tags (IMG only when images are allowed); an unclosed tag drops the rest and an unlisted one ends the text there.</summary>
+    public static string Filter(string text, bool images)
+    {
+        string result = "", rest = text;
+        while (rest.Length > 0)
+        {
+            int open = rest.IndexOf('<');
+            if (open < 0) return result + rest;
+            result += rest[..open];
+            rest = rest[(open + 1)..];
+            int close = rest.IndexOf('>');
+            if (close < 0) return result;
+            string tag = rest[..close].Trim(), name = tag.ToUpperInvariant();
+            rest = rest[(close + 1)..];
+            int space = name.IndexOf(' ');
+            if (space > 0) name = name[..space];
+            bool kept = false;
+            for (int at = images ? 0 : 1; at < Tags.Length && !kept; at++) kept = name == Tags[at] || name == "/" + Tags[at];
+            if (!kept) return result;
+            result += "<" + tag + ">";
+        }
+        return result;
     }
 }

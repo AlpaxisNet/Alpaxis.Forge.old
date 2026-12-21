@@ -93,6 +93,9 @@ public interface IActorCombatHost
     /// <summary>The global byte 0x591314, which stops a parry from knocking the player back.</summary>
     bool NoRebound { get; }
 
+    /// <summary>Shows the striker's shield spark at the attacker's place after a parry (0x52520E).</summary>
+    void Rebound(double x, double y) { }
+
     void Sound(string name, double x, double y);
 
     /// <summary>Reports a hit on a server owned actor (0x54759C).</summary>
@@ -175,7 +178,11 @@ public sealed class ActorCombat
         {
             (actor.State, speed) = (4, 0.8);
             host.Sound("swordon.wav", attackerX, attackerY);
-            if (!host.NoRebound) (local.ReboundState, local.ReboundX, local.ReboundY) = (4, attackerX, attackerY);
+            if (!host.NoRebound)
+            {
+                if (local is not null) (local.ReboundState, local.ReboundX, local.ReboundY) = (4, attackerX, attackerY);
+                host.Rebound(attackerX, attackerY);
+            }
             actor.Blinking = false;
         }
         else
@@ -312,6 +319,7 @@ public sealed partial class Actor
                 owner = SpriteOwner.Picture;
             }
             canvas.Sprite(id, x, y, owner);
+            owner = SpriteOwner.None;
         }
         if (Kind is not (4 or 5))
         {
@@ -1038,7 +1046,7 @@ public sealed class BodyPicture
     }
 }
 
-/// <summary>The tile position the view follows.</summary>
+/// <summary>Where the emoticon is placed against its owner (original 0x52C000, 0x52C03C, used at 0x52BEFD).</summary>
 public static class CameraTarget
 {
     private const double Across = 2, Up = 5, Riding = 1.7;
@@ -1399,6 +1407,12 @@ public sealed class GaniFrame
 
     /// <summary>The sound files the step starts ("PLAYSOUND" lines).</summary>
     public List<string> Sounds { get; } = new();
+
+    /// <summary>Where each sound plays from the owner's place in tiles: 1.5 and 2 unless the line gives both (original 0x56DB37 to 0x56DBA7).</summary>
+    public List<(double X, double Y)> SoundPlaces { get; } = new();
+
+    /// <summary>The waits given before each sound in the step, so a sound after WAIT n plays n ticks into it (original +0x18 from the step's wait, 0x56DB28, compared at 0x570A3D).</summary>
+    public List<int> SoundTicks { get; } = new();
 }
 
 /// <summary>An animation read from a ".gani" file.</summary>
@@ -1447,7 +1461,18 @@ public sealed class Gani
                 else if (words[0] == "PLAYSOUND")
                 {
                     GaniFrame? target = frame is { Directions.Count: > 0 } ? frame : gani.Frames.LastOrDefault();
-                    if (target is not null && words.Length > 1) target.Sounds.Add(words[1]);
+                    if (target is not null && words.Length > 1)
+                    {
+                        double across = 1.5, down = 2;
+                        if (words.Length >= 4 && double.TryParse(words[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double x))
+                        {
+                            across = x;
+                            if (double.TryParse(words[3], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double y)) down = y;
+                        }
+                        target.Sounds.Add(words[1]);
+                        target.SoundPlaces.Add((across, down));
+                        target.SoundTicks.Add(target.Wait);
+                    }
                 }
                 else
                 {
@@ -2864,7 +2889,7 @@ public sealed class DroppedItem
 {
     public int Kind, Timer, Group;
     public double X, Y;
-    public bool Taken;
+    public bool Taken, Brief;
     public bool HasPicture;
     public int PictureValue;
 }
@@ -2872,6 +2897,14 @@ public sealed class DroppedItem
 /// <summary>Dropped things waiting to be picked up.</summary>
 public static class DroppedItems
 {
+    /// <summary>The shadow's and the picture's corners in tiles for an item over ground of the height, centred by its sprite's size entry and hopping while new, or nothing on the blinking ticks before it goes (original 0x5757B4).</summary>
+    public static ((double X, double Y) Shadow, (double X, double Y) Picture)? Placed(DroppedItem item, uint entry, double height)
+    {
+        if (!item.Brief && item.Timer <= 0x24 && item.Timer % 2 != 0) return null;
+        double scale = item.Timer < 142.00885142487144 ? 0 : Math.Pow(item.Timer / 164.0, 16), lift = -Math.Abs(Math.Sin(item.Timer / 3.0)) * scale * 3, y = item.Y - height, wide = (entry >> 6 & 0x3F) / 16.0, high = (entry & 0x3F) / 16.0;
+        return ((item.X + 0.5, y + 0.5 + high), (item.X + 1.0 - wide, y + 1.0 - high + lift));
+    }
+
     /// <summary>The picture kinds that mean an effect of the pickup, each in the place of its effect number (the table at 0x592E88).</summary>
     public static readonly int[] EffectOfKind = { 136, 137, 138, 67, 143, 139, 145, 351, 65, 350, 314, 315, 321, 323, 322, 324, 325, 328, 329, 330, 331, 332, 333, 334, 349 };
 
@@ -3207,7 +3240,8 @@ public sealed class ReleaseSource
 /// <summary>Letting go of what a character holds.</summary>
 public static class HoldRelease
 {
-    private static readonly (double Across, double Near, double Far)[] Offsets = { (0, -0.8, -1), (-1, 0.2, 0), (0, 1.2, 1), (1, 0.2, 0) };
+    /// <summary>Each direction's step for a thrown thing: across, near and far (the table at 0x58F1A0).</summary>
+    public static readonly (double Across, double Near, double Far)[] Offsets = { (0, -0.8, -1), (-1, 0.2, 0), (0, 1.2, 1), (1, 0.2, 0) };
 
     /// <summary>Unless the kingdoms or new world flag is set: when something is held (the number is not negative, or the marker is set) and the character stands in a level, a piece is made there, put by the direction's offsets times the strength from the character's place (across added to x less a half, near to y less 1.375 and far to y plus one), taking the direction, the number and the marker, nine less the strength remaining; then the marker is cleared, the number set to none, and the character told to go on (to the local setting for the local player and the other for the rest) (original 0x565C80).</summary>
     public static ReleasedPiece? Run(ReleaseSource source, int strength, bool kingdomsOrNewWorld)
@@ -3448,7 +3482,7 @@ public static class BlowAway
         }
         thing.MotionX = thing.X + 1.5 - x;
         thing.MotionY = thing.Y + 2.0 - y;
-        if (thing.MotionX == 0 && thing.MotionY == 0) (thing.MotionX, thing.MotionY) = (0, 1);
+        if (thing.MotionX == 0 && thing.MotionY == 0) (thing.MotionX, thing.MotionY) = (1, 0);
         double length = Math.Sqrt(thing.MotionX * thing.MotionX + thing.MotionY * thing.MotionY);
         if (length > 0)
         {

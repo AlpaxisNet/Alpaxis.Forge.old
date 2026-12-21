@@ -85,6 +85,15 @@ public sealed class RenderOptions
 	/// <summary>When set, NPCs and baddies are depth sorted and this is drawn among them.</summary>
 	public Action? Actor { get; set; }
 
+	/// <summary>Things drawn among the depth sorted objects, each with its depth.</summary>
+	public List<(double Depth, Action Draw)>? Live { get; set; }
+
+	/// <summary>When set, says which objects are left out.</summary>
+	public Func<LevelObject, bool>? Hides { get; set; }
+
+	/// <summary>When set, says which chests are drawn open.</summary>
+	public Func<LevelObject, bool>? Opened { get; set; }
+
 	/// <summary>The depth the actor is drawn at.</summary>
 	public double ActorDepth { get; set; }
 }
