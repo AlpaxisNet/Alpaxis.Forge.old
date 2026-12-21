@@ -1,0 +1,61 @@
+root = true
+
+[*.cs]
+# docs/style.md: tabs, four columns wide.
+indent_style = tab
+indent_size = 4
+tab_width = 4
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+
+# Every public type and member is documented (CS1591 becomes an error through TreatWarningsAsErrors).
+dotnet_diagnostic.CS1591.severity = error
+
+# Text is a byte string (CLAUDE.md, "Strings"): a culture-dependent comparison, search or case change would change results,
+# so every one of them must say it is ordinal.
+dotnet_diagnostic.CA1307.severity = error
+dotnet_diagnostic.CA1309.severity = error
+dotnet_diagnostic.CA1310.severity = error
+dotnet_diagnostic.CA1304.severity = error
+dotnet_diagnostic.CA1305.severity = error
+dotnet_diagnostic.CA1311.severity = error
+
+# docs/style.md, "Naming": private instance fields are _camelCase. The private static fields keep the names they have
+# (static readonly and constants PascalCase, mutable statics camelCase); the more specific rules below take them out of the
+# instance-field rule.
+dotnet_naming_rule.private_constants.severity = error
+dotnet_naming_rule.private_constants.symbols = private_constant_fields
+dotnet_naming_rule.private_constants.style = pascal_case
+dotnet_naming_rule.private_static_readonly_fields.severity = error
+dotnet_naming_rule.private_static_readonly_fields.symbols = private_static_readonly_fields
+dotnet_naming_rule.private_static_readonly_fields.style = pascal_case
+dotnet_naming_rule.private_static_fields.severity = error
+dotnet_naming_rule.private_static_fields.symbols = private_static_fields
+dotnet_naming_rule.private_static_fields.style = camel_case
+dotnet_naming_rule.private_instance_fields.severity = error
+dotnet_naming_rule.private_instance_fields.symbols = private_fields
+dotnet_naming_rule.private_instance_fields.style = underscore_camel_case
+
+dotnet_naming_symbols.private_constant_fields.applicable_kinds = field
+dotnet_naming_symbols.private_constant_fields.applicable_accessibilities = private
+dotnet_naming_symbols.private_constant_fields.required_modifiers = const
+dotnet_naming_symbols.private_static_readonly_fields.applicable_kinds = field
+dotnet_naming_symbols.private_static_readonly_fields.applicable_accessibilities = private
+dotnet_naming_symbols.private_static_readonly_fields.required_modifiers = static, readonly
+dotnet_naming_symbols.private_static_fields.applicable_kinds = field
+dotnet_naming_symbols.private_static_fields.applicable_accessibilities = private
+dotnet_naming_symbols.private_static_fields.required_modifiers = static
+dotnet_naming_symbols.private_fields.applicable_kinds = field
+dotnet_naming_symbols.private_fields.applicable_accessibilities = private
+
+dotnet_naming_style.pascal_case.capitalization = pascal_case
+dotnet_naming_style.camel_case.capitalization = camel_case
+dotnet_naming_style.underscore_camel_case.capitalization = camel_case
+dotnet_naming_style.underscore_camel_case.required_prefix = _
+dotnet_diagnostic.IDE1006.severity = error
+
+# The vendored SDL3-CS bindings (third-party/SDL3-CS) are not ours: never reformatted, never analysed.
+[third-party/**.cs]
+generated_code = true
+dotnet_analyzer_diagnostic.severity = none

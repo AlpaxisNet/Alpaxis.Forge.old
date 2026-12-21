@@ -1,0 +1,188 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices.JavaScript;
+using System.Threading;
+using System.Threading.Tasks;
+using Alpaxis.Forge.Assets;
+using Alpaxis.Forge.Data;
+using Alpaxis.Forge.Storage;
+using Alpaxis.Forge.UI;
+using Alpaxis.Forge.UI.App;
+using Alpaxis.Forge.UI.Toolkit;
+using Avalonia;
+using Avalonia.Browser;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Threading;
+
+namespace Alpaxis.Forge.Browser;
+
+internal static partial class Program
+{
+	private static Task Main() => BuildApp().StartBrowserAppAsync("out");
+
+	private static AppBuilder BuildApp() => AppBuilder.Configure<BrowserApp>().UseForgeFonts();
+}
+
+internal sealed class BrowserApp : ForgeApplication
+{
+	public override void OnFrameworkInitializationCompleted()
+	{
+		if (ApplicationLifetime is ISingleViewApplicationLifetime single)
+		{
+			var surface = new ForgeSurface();
+			var host = new BrowserHost(surface);
+			var catalog = new AssetCatalog(new EmbeddedAssets());
+			var editor = new ForgeEditor(host, new MemoryStorage(), catalog);
+			surface.Screen = editor;
+			single.MainView = surface;
+		}
+		base.OnFrameworkInitializationCompleted();
+	}
+}
+
+/// <summary>Keeps the files the editor works on in memory for the length of the page.</summary>
+internal sealed class MemoryStorage : IForgeStorage
+{
+	private readonly Dictionary<string, byte[]> _files = new(StringComparer.Ordinal);
+
+	public Task<byte[]?> ReadAsync(string path, CancellationToken cancel = default) => Task.FromResult(_files.TryGetValue(path, out var data) ? data : null);
+
+	public Task WriteAsync(string path, byte[] content, CancellationToken cancel = default)
+	{
+		_files[path] = content;
+		return Task.CompletedTask;
+	}
+
+	public Task<IReadOnlyList<string>> ListAsync(string folder, CancellationToken cancel = default)
+	{
+		var prefix = folder.TrimEnd('/') + "/";
+		var names = new List<string>();
+		foreach (var key in _files.Keys)
+		{
+			if (key.StartsWith(prefix, StringComparison.Ordinal) && key.IndexOf('/', prefix.Length) < 0)
+				names.Add(key[prefix.Length..]);
+		}
+		return Task.FromResult<IReadOnlyList<string>>(names);
+	}
+
+	public Task<bool> IsFolderAsync(string path, CancellationToken cancel = default)
+	{
+		var prefix = path.TrimEnd('/') + "/";
+		foreach (var key in _files.Keys)
+		{
+			if (key.StartsWith(prefix, StringComparison.Ordinal))
+				return Task.FromResult(true);
+		}
+		return Task.FromResult(false);
+	}
+
+	public Task<bool> ExistsAsync(string path, CancellationToken cancel = default) => Task.FromResult(_files.ContainsKey(path));
+}
+
+internal sealed partial class BrowserHost(ForgeSurface surface) : IForgeHost
+{
+	public bool DrawsTitleBar => false;
+
+	public bool CanCheckForUpdates => false;
+
+	public string SettingsFolder => "";
+
+	public string CurrentFolder => "";
+
+	public bool CanResize => false;
+
+	public bool CanChooseFolder => false;
+
+	public byte[]? ReadStore(string name) => LoadValue(name) is { } text ? Convert.FromBase64String(text) : null;
+
+	public bool WriteStore(string name, byte[]? content)
+	{
+		if (content is null)
+			RemoveValue(name);
+		else
+			SaveValue(name, Convert.ToBase64String(content));
+		return true;
+	}
+
+	public async Task<PickedFile?> PickFileAsync(params string[] extensions)
+	{
+		var top = TopLevel.GetTopLevel(surface) ?? throw new InvalidOperationException("the page has no view yet");
+		var options = new Avalonia.Platform.Storage.FilePickerOpenOptions { AllowMultiple = false, FileTypeFilter = [new Avalonia.Platform.Storage.FilePickerFileType("Files") { Patterns = [.. System.Linq.Enumerable.Select(extensions, extension => "*" + extension)] }] };
+		var files = await top.StorageProvider.OpenFilePickerAsync(options).ConfigureAwait(true);
+		if (files.Count == 0)
+			return null;
+		await using var stream = await files[0].OpenReadAsync().ConfigureAwait(true);
+		using var memory = new System.IO.MemoryStream();
+		await stream.CopyToAsync(memory).ConfigureAwait(true);
+		return new PickedFile(files[0].Name, "", memory.ToArray());
+	}
+
+	public async Task<PickedFile?> SaveFileAsync(string suggestedName, byte[] content)
+	{
+		var top = TopLevel.GetTopLevel(surface) ?? throw new InvalidOperationException("the page has no view yet");
+		var file = await top.StorageProvider.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions { SuggestedFileName = suggestedName }).ConfigureAwait(true);
+		if (file is null)
+			return null;
+		await using (var stream = await file.OpenWriteAsync().ConfigureAwait(true))
+			await stream.WriteAsync(content).ConfigureAwait(true);
+		return new PickedFile(file.Name, "", content);
+	}
+
+	public Task<string?> PickFolderAsync() => Task.FromResult<string?>(null);
+
+	public Task<UpdateOffer?> CheckForUpdateAsync() => Task.FromResult<UpdateOffer?>(null);
+
+	public Task InstallUpdateAsync() => throw new NotSupportedException("the page always runs the newest version");
+
+	public Task<string> RegisterFileAssociationsAsync() => throw new NotSupportedException("file associations are not available in a browser");
+
+	public void SetTitle(string title) => SetDocumentTitle(title);
+
+	public void Minimize()
+	{
+	}
+
+	public void ToggleMaximize()
+	{
+	}
+
+	public void Close()
+	{
+	}
+
+	public void RequestFrame() => Dispatcher.UIThread.Post(surface.RequestFrame);
+
+	public void ResizeWindow(int width, int height)
+	{
+	}
+
+	public void BeginMove()
+	{
+	}
+
+	public void PlaySound(byte[] wav, double rate) => PlayWav(wav, rate);
+
+	public Task<byte[]> EncodeVideoAsync(string format, IReadOnlyList<byte[]> frames, int frameRate, IReadOnlyList<VideoSound> sounds) => throw new InvalidOperationException("video export is not available in a browser");
+
+	public async Task<byte[]> FetchAsync(string url)
+	{
+		using var client = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+		return await client.GetByteArrayAsync(url).ConfigureAwait(true);
+	}
+
+	[JSImport("globalThis.forgeStoreGet")]
+	private static partial string? LoadValue(string key);
+
+	[JSImport("globalThis.forgeStoreSet")]
+	private static partial void SaveValue(string key, string value);
+
+	[JSImport("globalThis.forgeStoreRemove")]
+	private static partial void RemoveValue(string key);
+
+	[JSImport("globalThis.forgeSetTitle")]
+	private static partial void SetDocumentTitle(string title);
+
+	[JSImport("globalThis.forgePlayWav")]
+	private static partial void PlayWav(byte[] wav, double rate);
+}

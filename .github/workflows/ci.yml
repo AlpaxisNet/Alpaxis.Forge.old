@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ${{ matrix.rid }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            rid: win-x64
+            output: AlpaxisForge.exe
+          - os: ubuntu-24.04
+            rid: linux-x64
+            output: AlpaxisForge
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Publish
+        shell: bash
+        run: dotnet publish src/Alpaxis.Forge.Desktop/Alpaxis.Forge.Desktop.csproj -c Release -r ${{ matrix.rid }} -o bin/${{ matrix.rid }}
+
+      - name: Check single file
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(find bin/${{ matrix.rid }} -maxdepth 1 -type f | wc -l)" -eq 1
+          test -s bin/${{ matrix.rid }}/${{ matrix.output }}
+
+      - name: Upload build
+        uses: actions/upload-artifact@v7
+        with:
+          name: forge-${{ matrix.rid }}
+          if-no-files-found: error
+          retention-days: 14
+          path: bin/${{ matrix.rid }}/${{ matrix.output }}

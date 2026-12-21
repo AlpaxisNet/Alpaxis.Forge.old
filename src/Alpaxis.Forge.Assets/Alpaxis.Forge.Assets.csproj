@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <EmbeddedResource Include="data/**" LogicalName="data/%(RecursiveDir)%(Filename)%(Extension)" />
+    <ProjectReference Include="..\Alpaxis.Forge.Core\Alpaxis.Forge.Core.csproj" />
+  </ItemGroup>
+</Project>
