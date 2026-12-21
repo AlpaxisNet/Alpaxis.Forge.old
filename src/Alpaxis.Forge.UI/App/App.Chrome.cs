@@ -200,6 +200,9 @@ public sealed partial class ForgeEditor
 			case DocKind.Beautify:
 				DrawBeautify(c, r);
 				break;
+			case DocKind.Motion:
+				DrawMotion(c, r);
+				break;
 			default:
 				c.Text(RectI.From(r.Min.X, r.Min.Y + 40, r.Max.X, r.Min.Y + 80), doc.Title, 16, c.Th.Text, TextAlign.Center);
 				break;
@@ -246,6 +249,8 @@ public sealed partial class ForgeEditor
 				return Assets.Image("icons/levelgen.png");
 			case DocKind.Particle:
 				return Assets.Image("icons/particleemu.png");
+			case DocKind.Motion:
+				return Assets.IconTinted("user", 32, new Rgba(224, 224, 224));
 			case DocKind.Beautify or DocKind.Script:
 				return Assets.IconTinted("code", 32, new Rgba(224, 224, 224));
 		}

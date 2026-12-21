@@ -11,11 +11,32 @@ namespace Alpaxis.Forge.Gani;
 public readonly record struct PosePoint(double X, double Y, double Score);
 
 /// <summary>What the animation made from a motion does.</summary>
-/// <param name="MoveBody">Whether the whole body follows the person's movement.</param>
-/// <param name="Mirror">Whether the left direction shows the mirrored picture.</param>
-/// <param name="Loop">Whether the animation repeats.</param>
-/// <param name="Turn">Whether linked sprites face the way the person faces; otherwise each direction keeps its own facing.</param>
-public sealed record MotionOptions(bool MoveBody, bool Mirror, bool Loop, bool Turn);
+public sealed record MotionOptions
+{
+	/// <summary>Whether the left direction shows the mirrored picture.</summary>
+	public bool Mirror { get; init; }
+
+	/// <summary>Whether the animation repeats.</summary>
+	public bool Loop { get; init; } = true;
+
+	/// <summary>Whether linked sprites face the way the person faces; otherwise each direction keeps its own facing.</summary>
+	public bool Turn { get; init; } = true;
+
+	/// <summary>How much of the person's movement the whole body follows; 0 for none and 1 for all.</summary>
+	public double Movement { get; init; } = 1;
+
+	/// <summary>How many poses to each side smooth a pose.</summary>
+	public int Smooth { get; init; } = 2;
+
+	/// <summary>How long one frame shows, a multiple of <see cref="MotionRig.FrameMilliseconds"/>.</summary>
+	public int Milliseconds { get; init; } = MotionRig.FrameMilliseconds;
+
+	/// <summary>The first pose that is used.</summary>
+	public int First { get; init; }
+
+	/// <summary>How many poses are used.</summary>
+	public int Count { get; init; } = int.MaxValue;
+}
 
 /// <summary>Cuts a still character picture into body parts at its joints and moves them like a person in a video.</summary>
 public sealed class MotionRig
@@ -152,18 +173,18 @@ public sealed class MotionRig
 		for (var part = 0; part < Torso; part++)
 		{
 			var (from, to) = Bones[part];
-			turns[part] = Steps(poses, pose => Angle(pose[PosePoints[from]], pose[PosePoints[to]]), Direction(_rest[from], _rest[to]));
+			turns[part] = Steps(poses, pose => Angle(pose[PosePoints[from]], pose[PosePoints[to]]), Direction(_rest[from], _rest[to]), options.Smooth);
 		}
-		turns[Torso] = Steps(poses, pose => Angle(Between(pose[11], pose[12]), Between(pose[5], pose[6])), Direction((_hip.X, _hip.Y), (_neck.X, _neck.Y)));
-		turns[HeadPart] = Steps(poses, pose => Angle(pose[2], pose[1]) is { } tilt && Math.Abs(tilt) < 60 ? Math.Clamp(tilt, -30, 30) : null, 0);
-		var (moveX, moveY) = options.MoveBody ? Moves(poses) : (new double[poses.Count], new double[poses.Count]);
+		turns[Torso] = Steps(poses, pose => Angle(Between(pose[11], pose[12]), Between(pose[5], pose[6])), Direction((_hip.X, _hip.Y), (_neck.X, _neck.Y)), options.Smooth);
+		turns[HeadPart] = Steps(poses, pose => Angle(pose[2], pose[1]) is { } tilt && Math.Abs(tilt) < 60 ? Math.Clamp(tilt, -30, 30) : null, 0, options.Smooth);
+		var (moveX, moveY) = Moves(poses, options);
 		var animation = new Animation { SingleDir = !options.Mirror, Loop = options.Loop };
 		var sprites = new Dictionary<(int Part, int Step, bool Mirrored), int>();
 		var (originX, originY) = (24 - (_box.Min.X + _box.Max.X) / 2, 48 - _box.Max.Y);
-		for (var index = 0; index < poses.Count; index++)
+		foreach (var index in Used(poses.Count, options))
 		{
 			var spots = Spots(turns, index);
-			var frame = new Frame { Duration = FrameMilliseconds };
+			var frame = new Frame { Duration = options.Milliseconds };
 			for (var direction = 0; direction < 4; direction++)
 			{
 				var mirrored = options.Mirror && direction == 1;
@@ -183,11 +204,20 @@ public sealed class MotionRig
 				}
 			}
 			if (animation.Frames.LastOrDefault() is { } last && Same(last, frame))
-				last.Duration += FrameMilliseconds;
+				last.Duration += options.Milliseconds;
 			else
 				animation.Frames.Add(frame);
 		}
 		return animation;
+	}
+
+	/// <summary>The poses that become frames.</summary>
+	internal static IEnumerable<int> Used(int count, MotionOptions options)
+	{
+		var first = Math.Clamp(options.First, 0, count - 1);
+		var end = Math.Min(count, first + Math.Max(1L, options.Count));
+		for (var index = first; index < end; index += Math.Max(1, options.Milliseconds / FrameMilliseconds))
+			yield return index;
 	}
 
 	internal static void RequirePerson(IReadOnlyList<PosePoint[]> poses)
@@ -221,25 +251,25 @@ public sealed class MotionRig
 		return spots;
 	}
 
-	private (double[] X, double[] Y) Moves(IReadOnlyList<PosePoint[]> poses)
+	private (double[] X, double[] Y) Moves(IReadOnlyList<PosePoint[]> poses, MotionOptions options)
 	{
 		var hips = poses.Select(pose => Between(pose[11], pose[12])).ToArray();
-		var scale = Length((_hip.X, _hip.Y), (_neck.X, _neck.Y)) / TorsoLength(poses);
+		var scale = Length((_hip.X, _hip.Y), (_neck.X, _neck.Y)) / TorsoLength(poses) * options.Movement;
 		double[] Along(Func<PosePoint, double> value)
 		{
-			var line = Smooth(Fill([.. hips.Select(hip => hip.Score >= Sure ? value(hip) : (double?)null)], 0));
+			var line = Smooth(Fill([.. hips.Select(hip => hip.Score >= Sure ? value(hip) : (double?)null)], 0), options.Smooth);
 			var middle = line.Order().ElementAt(line.Length / 2);
 			return [.. line.Select(at => (at - middle) * scale)];
 		}
 		return (Along(hip => hip.X), Along(hip => hip.Y));
 	}
 
-	internal static int[] Steps(IReadOnlyList<PosePoint[]> poses, Func<PosePoint[], double?> angle, double rest, double? unseen = null)
+	internal static int[] Steps(IReadOnlyList<PosePoint[]> poses, Func<PosePoint[], double?> angle, double rest, int smooth, double? unseen = null)
 	{
 		var line = Fill([.. poses.Select(angle)], unseen ?? rest);
 		for (var index = 1; index < line.Length; index++)
 			line[index] = line[index - 1] + Math.IEEERemainder(line[index] - line[index - 1], 360);
-		line = Smooth(line);
+		line = Smooth(line, smooth);
 		var steps = new int[line.Length];
 		for (var index = 0; index < line.Length; index++)
 		{
@@ -264,12 +294,12 @@ public sealed class MotionRig
 		return line;
 	}
 
-	internal static double[] Smooth(double[] line)
+	internal static double[] Smooth(double[] line, int reach)
 	{
 		var smooth = new double[line.Length];
 		for (var index = 0; index < line.Length; index++)
-			for (var away = -2; away <= 2; away++)
-				smooth[index] += line[Math.Clamp(index + away, 0, line.Length - 1)] * (3 - Math.Abs(away)) / 9;
+			for (var away = -reach; away <= reach; away++)
+				smooth[index] += line[Math.Clamp(index + away, 0, line.Length - 1)] * (reach + 1 - Math.Abs(away)) / ((reach + 1) * (reach + 1));
 		return smooth;
 	}
 

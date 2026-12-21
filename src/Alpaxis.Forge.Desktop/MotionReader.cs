@@ -98,6 +98,8 @@ internal static partial class MotionReader
 		var poses = new List<PosePoint[]>();
 		var square = new byte[Side * Side * 3];
 		var area = Whole;
+		var (shownWidth, shownHeight) = ((int)Math.Round((double)Side * width / Math.Max(width, height)), (int)Math.Round((double)Side * height / Math.Max(width, height)));
+		var (left, top) = ((Side - shownWidth) / 2, (Side - shownHeight) / 2);
 		var expected = Math.Max(1, length * rate);
 		try
 		{
@@ -106,9 +108,9 @@ internal static partial class MotionReader
 				var pose = await Task.Run(() => Find(square, area)).ConfigureAwait(false);
 				if (area != Whole && Around(pose, width, height) == Whole)
 					pose = await Task.Run(() => Find(square, Whole)).ConfigureAwait(false);
-				poses.Add(pose);
+				poses.Add([.. pose.Select(point => new PosePoint(point.X - left, point.Y - top, point.Score))]);
 				area = Around(pose, width, height);
-				progress.Report(Shrink(square, pose, Math.Min(1, poses.Count / expected)));
+				progress.Report(new MotionPicture(Math.Min(1, poses.Count / expected), shownWidth, shownHeight, Inside(square, left, top, shownWidth, shownHeight), poses[^1]));
 			}
 		}
 		finally
@@ -120,18 +122,12 @@ internal static partial class MotionReader
 		return poses.Count > 0 ? poses : throw new InvalidOperationException(text == "" ? "The video has no pictures there." : "ffmpeg: " + text);
 	}
 
-	private static MotionPicture Shrink(byte[] square, PosePoint[] pose, double done)
+	private static byte[] Inside(byte[] square, int left, int top, int width, int height)
 	{
-		const int Shown = Side / 2;
-		var small = new byte[Shown * Shown * 3];
-		for (var y = 0; y < Shown; y++)
-			for (var x = 0; x < Shown; x++)
-				for (var channel = 0; channel < 3; channel++)
-				{
-					var at = (y * 2 * Side + x * 2) * 3 + channel;
-					small[(y * Shown + x) * 3 + channel] = (byte)((square[at] + square[at + 3] + square[at + Side * 3] + square[at + Side * 3 + 3] + 2) / 4);
-				}
-		return new MotionPicture(done, Shown, small, [.. pose.Select(point => new PosePoint(point.X / 2, point.Y / 2, point.Score))]);
+		var inside = new byte[width * height * 3];
+		for (var y = 0; y < height; y++)
+			Array.Copy(square, ((y + top) * Side + left) * 3, inside, y * width * 3, width * 3);
+		return inside;
 	}
 
 	private static async Task<(double Length, int Width, int Height)> InfoAsync(string path)

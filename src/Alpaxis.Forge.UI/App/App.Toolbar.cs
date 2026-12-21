@@ -124,7 +124,7 @@ public sealed partial class ForgeEditor
 			if (AddButton("exportAnim", "npc-export", "Export Animation (GIF / MP4 / WebM)", ShowGaniExport))
 				OpenGaniExport();
 		}
-		if (Host is IMotionHost && AddButton("importMotion", "user", "Import Motion - animate an image from a video of a person", ShowMotion))
+		if (Host is IMotionHost && AddButton("importMotion", "user", "Import Motion - make a gani from a video of a person", Active >= 0 && Docs[Active].Kind == DocKind.Motion))
 			OpenMotion();
 		if (level is not null)
 		{

@@ -164,6 +164,11 @@ public sealed partial class ForgeEditor
 
 	private void SaveActive()
 	{
+		if (Active >= 0 && Active < Docs.Count && Docs[Active].Kind == DocKind.Motion)
+		{
+			Fire(SaveMotionSetupAsync);
+			return;
+		}
 		if (ActiveScript(out var scriptOwner) is { } scriptDoc)
 		{
 			SaveScriptDoc(scriptOwner!, scriptDoc);

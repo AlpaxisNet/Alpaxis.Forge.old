@@ -26,11 +26,11 @@ public sealed partial class ForgeEditor
 		string[] facings = ["Up", "Left", "Down", "Right"];
 		for (var facing = 0; facing < 4; facing++)
 			if (c.Button(Bs("motionFacing:" + facing), RectI.From(pane.Min.X + pane.Dx * facing / 4, pane.Min.Y, pane.Min.X + pane.Dx * (facing + 1) / 4 - (facing == 3 ? 0 : c.Dp(4)), pane.Min.Y + line), facings[facing], new ButtonOptions { Kind = ButtonKind.Dialog, Active = _motionFacing == facing }))
-				_motionFacing = facing;
+				(_motionFacing, _motionPlaying) = (facing, false);
 		var list = RectI.From(pane.Min.X, pane.Min.Y + line + c.Dp(6), pane.Min.X + c.Dp(136), pane.Max.Y);
 		DrawMotionLimbs(c, list, rig);
 		var link = rig[_motionFacing, _motionLimb];
-		var (x, y) = (list.Max.X + c.Dp(6), pane.Max.Y - line * 2 - c.Dp(4));
+		var (x, y) = (list.Max.X + c.Dp(6), pane.Max.Y - line * 3 - c.Dp(8));
 		var grid = RectI.From(x, list.Min.Y, pane.Max.X, y - c.Dp(6));
 		bool Press(string id, string label, int width, string tooltip, bool active = false)
 		{
@@ -38,33 +38,57 @@ public sealed partial class ForgeEditor
 			x += c.Dp(width + 4);
 			return hit;
 		}
-		var move = new PointI((Press("motionLeft", "Left", 46, "Move the limb left") ? -1 : 0) + (Press("motionRight", "Right", 50, "Move the limb right") ? 1 : 0), (Press("motionUp", "Up", 40, "Move the limb up") ? -1 : 0) + (Press("motionDown", "Down", 50, "Move the limb down") ? 1 : 0));
+		var move = new PointI((Press("motionLeft", "Left", 42, "Move the limb left") ? -1 : 0) + (Press("motionRight", "Right", 46, "Move the limb right") ? 1 : 0), (Press("motionUp", "Up", 34, "Move the limb up") ? -1 : 0) + (Press("motionDown", "Down", 46, "Move the limb down") ? 1 : 0));
 		link = link with { X = link.X + move.X, Y = link.Y + move.Y };
-		if (Press("motionReset", "Reset", 54, "Link the limb as at the start"))
+		if (Press("motionTurnBack", "Turn -", 54, "Turn the limb to the left"))
+			link = link with { Rotate = (link.Rotate - MotionRig.StepDegrees) % 360 };
+		if (Press("motionTurnOn", "Turn +", 54, "Turn the limb to the right"))
+			link = link with { Rotate = (link.Rotate + MotionRig.StepDegrees) % 360 };
+		(x, y) = (grid.Min.X, y + line + c.Dp(4));
+		if (Press("motionOwnCut", "Own Cut", 62, "Drag a box over the picture to cut a sprite for the limb", _motionCutting))
+			(_motionCutting, _motionScroll) = (!_motionCutting, 0);
+		if (Press("motionNone", "None", 44, "Show no sprite for this limb"))
+			link = link with { Sprite = -1 };
+		if (SpriteRig.Turns(_motionLimb))
 		{
+			if (Press("motionPoints", "Points " + (link.Points switch { 0 => "right", 90 => "down", 180 => "left", _ => "up" }), 90, "The way the limb points in its picture, from the joint to its end"))
+				link = link with { Points = (link.Points + 90) % 360 };
+			if (Press("motionFront", "Front", 46, "Draw the limb over the body and the head", link.Front))
+				link = link with { Front = !link.Front };
+			if (Press("motionFollow", "Follow", 52, "The limb moves with the person; off keeps it as drawn", link.Follows))
+				link = link with { Follows = !link.Follows };
+		}
+		(x, y) = (grid.Min.X, y + line + c.Dp(4));
+		if (Press("motionReset", "Reset", 50, "Link the limb as at the start and take away its changes") && !_motionBusy)
+		{
+			KeepMotion();
 			rig.Reset(_motionFacing, _motionLimb);
 			BuildMotion();
 			return;
 		}
-		(x, y) = (grid.Min.X, y + line + c.Dp(4));
-		if (Press("motionOwnCut", "Own Cut", 72, "Drag a box over the picture to cut a sprite for the limb", _motionCutting))
-			(_motionCutting, _motionScroll) = (!_motionCutting, 0);
-		if (Press("motionNone", "None", 46, "Show no sprite for this limb"))
-			link = link with { Sprite = -1 };
-		if (SpriteRig.Turns(_motionLimb))
+		if (Press("motionAddChange", "Change From Here", 122, "What you set for this limb now counts from this step on; the steps before keep theirs", rig.ChangesNow(_motionFacing, _motionLimb)) && !_motionBusy && _motionPose > 0 && !rig.ChangesNow(_motionFacing, _motionLimb))
 		{
-			if (Press("motionPoints", "Points " + (link.Points switch { 0 => "right", 90 => "down", 180 => "left", _ => "up" }), 96, "The way the limb points in its picture, from the joint to its end"))
-				link = link with { Points = (link.Points + 90) % 360 };
-			if (Press("motionFront", "Front", 52, "Draw the limb over the body and the head", link.Front))
-				link = link with { Front = !link.Front };
+			KeepMotion();
+			_motionPlaying = false;
+			rig.AddChange(_motionFacing, _motionLimb);
+			BuildMotion();
+			return;
+		}
+		if (Press("motionRemoveChange", "Remove Change", 108, "Take away the change that is in force at this step") && !_motionBusy && rig.Changes(_motionFacing, _motionLimb).Any(from => from <= _motionPose))
+		{
+			KeepMotion();
+			rig.RemoveChange(_motionFacing, _motionLimb);
+			BuildMotion();
+			return;
 		}
 		c.Fill(grid, c.Th.PanelDark);
 		c.MarkRect("motionSprites", grid);
 		var chosen = (_motionCutting ? DrawMotionSheet(c, grid, rig, link.Sprite) : DrawMotionChoices(c, grid, rig, link.Sprite)) ?? link.Sprite;
 		c.Stroke(grid, 1, c.Th.Border);
 		link = link with { Sprite = chosen };
-		if (link == rig[_motionFacing, _motionLimb])
+		if (link == rig[_motionFacing, _motionLimb] || _motionBusy)
 			return;
+		KeepMotion();
 		rig[_motionFacing, _motionLimb] = link;
 		BuildMotion();
 	}
@@ -166,16 +190,24 @@ public sealed partial class ForgeEditor
 	private void PullMotionLimb(UiContext c, RectI pane, double scale, SpriteRig rig)
 	{
 		var info = Area("motionResult").Update(c.Frame, pane, PointerCursor.Move);
-		if (info.Started)
-			_motionPull = (info.Position, rig[_motionFacing, _motionLimb]);
+		for (var steps = info.ScrollSteps; steps != 0; steps -= Math.Sign(steps))
+			_motionZoom = Math.Clamp((int)Math.Round(_motionZoom == 0 ? scale : _motionZoom) - Math.Sign(steps), 1, 16);
+		if (info.Started && !_motionBusy)
+		{
+			KeepMotion();
+			(_motionPull, _motionPlaying) = ((info.Position, rig[_motionFacing, _motionLimb]), false);
+		}
 		if (_motionPull is not { } pull)
 			return;
 		var moved = pull.Link with { X = pull.Link.X + (int)Math.Round((info.Position.X - pull.From.X) / scale), Y = pull.Link.Y + (int)Math.Round((info.Position.Y - pull.From.Y) / scale) };
-		if (!info.Pressed)
-			_motionPull = null;
-		if (moved == rig[_motionFacing, _motionLimb])
+		if (moved != rig[_motionFacing, _motionLimb])
+		{
+			rig[_motionFacing, _motionLimb] = moved;
+			BuildMotion();
+		}
+		if (info.Pressed)
 			return;
-		rig[_motionFacing, _motionLimb] = moved;
-		BuildMotion();
+		_motionPull = null;
+		SettleMotion();
 	}
 }

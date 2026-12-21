@@ -4,7 +4,7 @@
     "date": "2026-12-21",
     "tag": "Forge",
     "changes": [
-      "Import Motion makes a gani from a video of a person, with the open gani, another gani or an image as the character: choose the part of the video, watch the preview and press Create",
+      "Import Motion opens in its own tab and makes a gani from a video of a person, with the open gani, another gani or an image as the character",
       "Import Motion and video export fetch the video tools they need on first use on Windows and Linux",
       "Play mode: movement and collision follow the real game, so you stop flush against walls, fences and chests and slide around corners",
       "Play mode: walking into something plays the walk animation, then push; stone blocks and pushable NPCs move, and ledges can be jumped",
@@ -20,7 +20,10 @@
       "GS1 scripts can place and control baddies with putcomp, removecompus and compus[], and more GS1 commands and values work",
       "New ganis start with four directions, and Split View offers to add them to a gani that has one",
       "Open Default is back in the toolbar and lists every gani and level in your working directory, with a filter",
-      "Import Motion links the sprites of a gani to the limbs, one set for each direction: pick any sprite or cut your own from the picture, then turn, move and layer it while the preview plays. Auto Cut stays as the other way",
+      "Import Motion links the sprites of a gani to the limbs, one set for each direction: pick any sprite or cut your own from the picture, then turn, move and layer it. Auto Cut stays as the other way",
+      "Import Motion has a timeline: play at any speed, go step by step, and drag the ends to use only a part. A limb can change its sprite from any step on",
+      "Import Motion lets you drag the points on the video where they are wrong, and set the movement, smoothing and frame time",
+      "Import Motion has undo and redo, keeps your work when Forge closes, and can save it as a setup file",
       "The list of files in your working directory is kept in FILENAMECACHE.txt in the settings folder, so Forge starts without searching the folder first",
       "The Built-In Objects icons are larger, and Character has its icon back"
     ]
