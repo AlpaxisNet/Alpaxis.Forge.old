@@ -581,7 +581,7 @@ public sealed partial class ForgeEditor
 			FindMotionLoop();
 		if (Press("motionCopyPose", "Copy", 44, "Copy the pose of this step (Ctrl+C)", disabled: empty))
 			CopyMotionPose();
-		if (Press("motionPastePose", "Paste", 48, "Put the copied pose at this step (Ctrl+V)", disabled: empty || _motionPoseCopy is null))
+		if (Press("motionPastePose", "Paste", 58, "Put the copied pose at this step (Ctrl+V)", disabled: empty || _motionPoseCopy is null))
 			PasteMotionPose(_motionPoseCopy);
 		if (Press("motionFlipPose", "Flip", 40, "Swap left and right in the pose of this step", disabled: empty))
 			PasteMotionPose(PoseFixes.Flipped(_motionPoses[_motionPose]));
