@@ -23,6 +23,7 @@
       "Import Motion links the sprites of a gani to the limbs, one set for each direction: pick any sprite or cut your own from the picture, then turn, move and layer it. Auto Cut stays as the other way",
       "Import Motion has a timeline: play at any speed, go step by step, and drag the ends to use only a part. A limb can change its sprite from any step on",
       "Import Motion lets you drag the points on the video where they are wrong, and set the movement, smoothing and frame time",
+      "Import Motion tilts the body, head and hat with the person, so bending down, push-ups and burpees show; Bend switches it off",
       "Import Motion has undo and redo, keeps your work when Forge closes, and can save it as a setup file",
       "The list of files in your working directory is kept in FILENAMECACHE.txt in the settings folder, so Forge starts without searching the folder first",
       "The Built-In Objects icons are larger, and Character has its icon back"

@@ -69,6 +69,7 @@ public sealed record LimbChange(int Facing, Limb Limb, int From, LimbLink Link);
 public sealed class SpriteRig
 {
 	private const double TorsoPixels = 14;
+	private const int HipPixels = 6;
 	private static readonly string[] Facings = ["up", "left", "down", "right"];
 
 	/// <summary>The name of each limb, in the order of <see cref="Limb"/>.</summary>
@@ -78,6 +79,7 @@ public sealed class SpriteRig
 	private readonly bool _layered;
 	private readonly SortedList<int, LimbLink>[,] _links = new SortedList<int, LimbLink>[4, Names.Length];
 	private int[] _facings = [];
+	private int[] _tilts = [];
 	private readonly PointI[] _bodyAt = [new(8, 16), new(12, 16), new(8, 16), new(4, 16)];
 	private readonly PointI[] _headAt = [new(8, 2), new(12, 2), new(8, 2), new(4, 2)];
 	private readonly PointI[] _hatAt = [new(0, -16), new(4, -16), new(0, -16), new(-4, -16)];
@@ -155,6 +157,9 @@ public sealed class SpriteRig
 	/// <summary>The facing of the person in a pose of the last animation that was made.</summary>
 	public int FacingAt(int pose) => pose >= 0 && pose < _facings.Length ? _facings[pose] : 2;
 
+	/// <summary>The degrees by which the body tilts in a pose of the last animation when it is drawn in a facing.</summary>
+	public int TiltAt(int pose, int facing) => pose < 0 || pose >= _tilts.Length || (FacingAt(pose) + facing) % 2 != 0 ? 0 : _tilts[pose] * (FacingAt(pose) == facing ? 1 : -1);
+
 	private int Key(int facing, Limb limb)
 	{
 		var keys = _links[facing, (int)limb].Keys;
@@ -190,6 +195,7 @@ public sealed class SpriteRig
 		var numbers = new Dictionary<(int Sprite, RectI Area, int Turn), int>();
 		var torso = MotionRig.TorsoLength(poses);
 		var facings = _facings = FacingLine(poses, torso);
+		_tilts = options.Bend ? TiltLine(poses, torso, facings, options.Smooth) : new int[poses.Count];
 		var now = Now;
 		var (moveX, moveY, drop, lean) = Moves(poses, torso, options);
 		var steps = StepLine(poses, torso, facings, options.Smooth);
@@ -200,12 +206,15 @@ public sealed class SpriteRig
 		{
 			Now = index;
 			var frame = new Frame { Duration = options.Milliseconds };
-			var (move, bend) = (new PointI(moveX[index], moveY[index]), new PointI(lean[index], drop[index]));
+			var move = new PointI(moveX[index], moveY[index]);
 			for (var direction = 0; direction < 4; direction++)
 			{
-				var behind = !options.Turn && ((direction == 0 && facings[index] == 2) || (direction == 2 && facings[index] == 0));
+				var facing = options.Turn ? facings[index] : direction;
+				var behind = Math.Abs(facing - facings[index]) == 2;
+				var tilt = TiltAt(index, facing);
+				var bend = tilt != 0 ? default : new PointI(behind ? -lean[index] : lean[index], drop[index]);
 				int Seen(int turn) => behind ? 180 / MotionRig.StepDegrees - turn : turn;
-				Place(animation, numbers, frame.Dirs[direction], options.Turn ? facings[index] : direction, limb => (Seen(turns[(int)limb].Straight[index]), Seen(turns[(int)limb].Bent[index])), steps[index], move, bend);
+				Place(animation, numbers, frame.Dirs[direction], facing, limb => (Seen(turns[(int)limb].Straight[index]), Seen(turns[(int)limb].Bent[index])), steps[index], move, bend, tilt);
 			}
 			if (animation.Frames.LastOrDefault() is { } last && MotionRig.Same(last, frame))
 				last.Duration += options.Milliseconds;
@@ -216,8 +225,16 @@ public sealed class SpriteRig
 		return animation;
 	}
 
-	private void Place(Animation animation, Dictionary<(int, RectI, int), int> numbers, List<Piece> pieces, int facing, Func<Limb, (int Straight, int Bent)> turns, int step, PointI move, PointI bend)
+	private void Place(Animation animation, Dictionary<(int, RectI, int), int> numbers, List<Piece> pieces, int facing, Func<Limb, (int Straight, int Bent)> turns, int step, PointI move, PointI bend, int tilt)
 	{
+		var (tiltSin, tiltCos) = Math.SinCos(tilt * Math.PI / 180);
+		var body = Drawn(facing, Limb.Body, _bodyAt[facing]);
+		(double X, double Y) hip = ((body.Min.X + body.Max.X) / 2.0 - this[facing, Limb.Body].X, body.Max.Y - this[facing, Limb.Body].Y - HipPixels);
+		var lift = 0.0;
+		(double X, double Y) Tilted(double x, double y) => tilt == 0 ? (x, y) : (hip.X + (x - hip.X) * tiltCos - (y - hip.Y) * tiltSin, hip.Y + (x - hip.X) * tiltSin + (y - hip.Y) * tiltCos + lift);
+		double Lowest(RectI box) => Tilted((box.Min.X + box.Max.X) / 2.0, (box.Min.Y + box.Max.Y) / 2.0).Y + (Math.Abs(tiltSin) * box.Dx + Math.Abs(tiltCos) * box.Dy) / 2;
+		if (tilt != 0 && Area(facing, Limb.LeftLeg) is null && Area(facing, Limb.RightLeg) is null)
+			lift = body.Max.Y - Math.Max(Lowest(body), Lowest(Drawn(facing, Limb.Head, _headAt[facing])));
 		void Add(int sprite, RectI area, int turn, double centerX, double centerY)
 		{
 			if (!numbers.TryGetValue((sprite, area, turn), out var number))
@@ -234,11 +251,15 @@ public sealed class SpriteRig
 		{
 			var link = this[facing, limb];
 			if (Source.Sprites.GetValueOrDefault(link.Sprite) is { } sprite)
-				Add(sprite.Index, Rect(sprite), link.Rotate, at.X + move.X + link.X + sprite.Width / 2.0, at.Y + move.Y + link.Y + sprite.Height / 2.0);
+			{
+				var (x, y) = Tilted(at.X + link.X + sprite.Width / 2.0, at.Y + link.Y + sprite.Height / 2.0);
+				Add(sprite.Index, Rect(sprite), (int)Math.IEEERemainder(link.Rotate + tilt, 360), x + move.X, y + move.Y);
+			}
 		}
 		void Chain(Limb upper, Limb lower)
 		{
-			var joint = Joint(facing, upper);
+			var (joint, root) = (Joint(facing, upper), this[facing, upper]);
+			joint = Tilted(joint.X + root.X, joint.Y + root.Y);
 			var bent = Area(facing, lower) is not null;
 			foreach (var limb in new[] { upper, lower })
 			{
@@ -248,9 +269,9 @@ public sealed class SpriteRig
 				var (sin, cos) = Math.SinCos(link.Points * Math.PI / 180);
 				var length = Math.Abs(cos) * area.Dx + Math.Abs(sin) * area.Dy;
 				var reach = length / 2 - Math.Min(length, Math.Abs(sin) * area.Dx + Math.Abs(cos) * area.Dy) / 2;
-				var turn = (link.Follows ? (limb == upper && bent ? turns(limb).Bent : turns(limb).Straight) * MotionRig.StepDegrees : link.Points) + link.Rotate;
+				var turn = (link.Follows ? (limb == upper && bent ? turns(limb).Bent : turns(limb).Straight) * MotionRig.StepDegrees : link.Points + tilt) + link.Rotate;
 				(sin, cos) = Math.SinCos(turn * Math.PI / 180);
-				joint = (joint.X + link.X + cos * reach, joint.Y + link.Y + sin * reach);
+				joint = (joint.X + (limb == upper ? 0 : link.X) + cos * reach, joint.Y + (limb == upper ? 0 : link.Y) + sin * reach);
 				Add(link.Sprite, area, (int)Math.IEEERemainder(turn - link.Points, 360), joint.X + move.X, joint.Y + move.Y);
 				joint = (joint.X + cos * reach, joint.Y + sin * reach);
 			}
@@ -286,6 +307,9 @@ public sealed class SpriteRig
 		var rows = Enumerable.Range(full.Min.Y, full.Dy).Where(y => Enumerable.Range(from, to - from).Any(x => image.At(x, y).A != 0)).ToArray();
 		return RectI.From(from, rows[0], to, rows[^1] + 1);
 	}
+
+	/// <summary>The drawn part of a limb's sprite where it stands when nothing moves.</summary>
+	private RectI Drawn(int facing, Limb limb, PointI at) => Area(facing, limb) is { } drawn && this[facing, limb] is var link && Source.Sprites[link.Sprite] is var sprite ? drawn.Add(new PointI(at.X + link.X - sprite.Left, at.Y + link.Y - sprite.Top)) : RectI.From(at.X + 4, at.Y + 6, at.X + 28, at.Y + 28);
 
 	/// <summary>Where a limb is joined to the body.</summary>
 	private (double X, double Y) Joint(int facing, Limb limb)
@@ -344,6 +368,14 @@ public sealed class SpriteRig
 			return (Between(from, to), Between(from, middle));
 		var lower = Between(middle, to);
 		return (lower, lower);
+	}
+
+	/// <summary>The degrees by which the torso leans to the right in every pose; a slight lean counts as upright, and more so from the front.</summary>
+	private static int[] TiltLine(IReadOnlyList<PosePoint[]> poses, double torso, int[] facings, int smooth)
+	{
+		static PosePoint Middle(PosePoint first, PosePoint second) => new((first.X + second.X) / 2, (first.Y + second.Y) / 2, Math.Min(first.Score, second.Score));
+		var steps = MotionRig.Steps(poses, pose => Middle(pose[5], pose[6]) is var neck && Middle(pose[11], pose[12]) is var hip && MotionRig.Length((neck.X, neck.Y), (hip.X, hip.Y)) < torso * 0.4 ? null : MotionRig.Angle(hip, neck), -90, smooth);
+		return [.. steps.Select((step, index) => Math.Abs(step) < (facings[index] is 1 or 3 ? 2 : 3) ? 0 : step * MotionRig.StepDegrees)];
 	}
 
 	private static int[] FacingLine(IReadOnlyList<PosePoint[]> poses, double torso)

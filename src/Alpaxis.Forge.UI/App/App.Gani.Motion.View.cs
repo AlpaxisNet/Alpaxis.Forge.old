@@ -196,7 +196,7 @@ public sealed partial class ForgeEditor
 			options = options with { Milliseconds = before.Milliseconds >= 200 ? MotionRig.FrameMilliseconds : before.Milliseconds + MotionRig.FrameMilliseconds };
 		x += c.Dp(122);
 		options = options with { Loop = Check("motionLoop", "Loop", 58, before.Loop) };
-		options = _motionLinked ? options with { Turn = Check("motionTurn", "Turn with the person", 170, before.Turn) } : options with { Mirror = Check("motionMirror", "Mirror for left", 120, before.Mirror) };
+		options = _motionLinked ? options with { Turn = Check("motionTurn", "Turn with the person", 164, before.Turn), Bend = Check("motionBend", "Bend", 62, before.Bend) } : options with { Mirror = Check("motionMirror", "Mirror for left", 120, before.Mirror) };
 		if (options == before || _motionBusy)
 			return;
 		if (options != slid)

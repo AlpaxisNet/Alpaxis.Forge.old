@@ -40,12 +40,12 @@ public sealed partial class ForgeEditor
 		}
 		var move = new PointI((Press("motionLeft", "Left", 42, "Move the limb left") ? -1 : 0) + (Press("motionRight", "Right", 46, "Move the limb right") ? 1 : 0), (Press("motionUp", "Up", 34, "Move the limb up") ? -1 : 0) + (Press("motionDown", "Down", 46, "Move the limb down") ? 1 : 0));
 		link = link with { X = link.X + move.X, Y = link.Y + move.Y };
-		if (Press("motionTurnBack", "Turn -", 54, "Turn the limb to the left"))
+		if (Press("motionTurnBack", "Turn -", 60, "Turn the limb to the left"))
 			link = link with { Rotate = (link.Rotate - MotionRig.StepDegrees) % 360 };
-		if (Press("motionTurnOn", "Turn +", 54, "Turn the limb to the right"))
+		if (Press("motionTurnOn", "Turn +", 60, "Turn the limb to the right"))
 			link = link with { Rotate = (link.Rotate + MotionRig.StepDegrees) % 360 };
 		(x, y) = (grid.Min.X, y + line + c.Dp(4));
-		if (Press("motionOwnCut", "Own Cut", 62, "Drag a box over the picture to cut a sprite for the limb", _motionCutting))
+		if (Press("motionOwnCut", "Cut", 40, "Drag a box over the picture to cut a sprite for the limb", _motionCutting))
 			(_motionCutting, _motionScroll) = (!_motionCutting, 0);
 		if (Press("motionNone", "None", 44, "Show no sprite for this limb"))
 			link = link with { Sprite = -1 };
@@ -53,9 +53,9 @@ public sealed partial class ForgeEditor
 		{
 			if (Press("motionPoints", "Points " + (link.Points switch { 0 => "right", 90 => "down", 180 => "left", _ => "up" }), 90, "The way the limb points in its picture, from the joint to its end"))
 				link = link with { Points = (link.Points + 90) % 360 };
-			if (Press("motionFront", "Front", 46, "Draw the limb over the body and the head", link.Front))
+			if (Press("motionFront", "Front", 54, "Draw the limb over the body and the head", link.Front))
 				link = link with { Front = !link.Front };
-			if (Press("motionFollow", "Follow", 52, "The limb moves with the person; off keeps it as drawn", link.Follows))
+			if (Press("motionFollow", "Follow", 56, "The limb moves with the person; off keeps it as drawn", link.Follows))
 				link = link with { Follows = !link.Follows };
 		}
 		(x, y) = (grid.Min.X, y + line + c.Dp(4));
@@ -199,7 +199,10 @@ public sealed partial class ForgeEditor
 		}
 		if (_motionPull is not { } pull)
 			return;
-		var moved = pull.Link with { X = pull.Link.X + (int)Math.Round((info.Position.X - pull.From.X) / scale), Y = pull.Link.Y + (int)Math.Round((info.Position.Y - pull.From.Y) / scale) };
+		var tilted = _motionLimb is not (Limb.LeftForearm or Limb.RightForearm or Limb.LeftShin or Limb.RightShin);
+		var (sin, cos) = Math.SinCos(tilted ? rig.TiltAt(_motionPose, _motionFacing) * Math.PI / 180 : 0);
+		var (across, down) = ((info.Position.X - pull.From.X) / scale, (info.Position.Y - pull.From.Y) / scale);
+		var moved = pull.Link with { X = pull.Link.X + (int)Math.Round(across * cos + down * sin), Y = pull.Link.Y + (int)Math.Round(down * cos - across * sin) };
 		if (moved != rig[_motionFacing, _motionLimb])
 		{
 			rig[_motionFacing, _motionLimb] = moved;
