@@ -122,7 +122,7 @@ public sealed class DesktopHost(Window window, ForgeSurface surface) : IForgeHos
 
 	public bool CanChooseFolder => true;
 
-	public async System.Threading.Tasks.Task<string?> PickFolderAsync()
+	public async System.Threading.Tasks.Task<string?> PickFolderAsync(Action<string>? report = null)
 	{
 		var folders = await window.StorageProvider.OpenFolderPickerAsync(new Avalonia.Platform.Storage.FolderPickerOpenOptions { AllowMultiple = false }).ConfigureAwait(true);
 		return folders.Count == 0 ? null : folders[0].TryGetLocalPath();

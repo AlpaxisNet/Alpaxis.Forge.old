@@ -35,7 +35,8 @@ public interface IForgeHost
 	bool CanChooseFolder { get; }
 
 	/// <summary>Lets the user choose a folder; null when they cancel.</summary>
-	Task<string?> PickFolderAsync();
+	/// <param name="report">Told how far a host is that has to copy the folder first.</param>
+	Task<string?> PickFolderAsync(Action<string>? report = null);
 
 	/// <summary>Looks for a newer version of the program; null when there is none. A failure is thrown.</summary>
 	Task<UpdateOffer?> CheckForUpdateAsync();

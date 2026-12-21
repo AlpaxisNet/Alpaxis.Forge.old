@@ -204,6 +204,7 @@ public sealed partial class ForgeEditor : IThemedScreen
 			DrawPlayOverlays(c, window);
 		if (PlayMode)
 			c.WithClip(_playArea, () => DrawPlayMenu(c, _playArea));
+		DrawTutorial(c, window);
 		CaptureTabPreview(c, new PointI(window.Dx, window.Dy));
 		DrawTabDragPreview(c);
 		c.DrawTooltip(window);

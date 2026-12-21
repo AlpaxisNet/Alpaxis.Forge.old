@@ -83,6 +83,8 @@ public sealed class AssetCatalog(IAssetSource data)
 			_workspaceIndex = null;
 			_workspaceFiles = [];
 			_watched.Clear();
+			_images.Clear();
+			_gifs.Clear();
 		}
 		ForgetImages("");
 	}

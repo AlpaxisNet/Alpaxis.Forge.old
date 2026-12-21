@@ -360,7 +360,12 @@ public sealed partial class ForgeEditor
 		});
 	}
 
-	private static void MotionHint(UiContext c, RectI pane, string text) => c.TextMid(pane, text, c.Metrics.SmallSize, c.Th.Text, TextAlign.Center);
+	private static void MotionHint(UiContext c, RectI pane, string text)
+	{
+		var area = pane.Inset(c.Dp(8));
+		var top = area.Min.Y + (area.Dy - c.Measure(text, c.Metrics.SmallSize, c.Metrics.FontName, area.Dx, TextAlign.Center).Y) / 2;
+		c.TextFont(RectI.From(area.Min.X, top, area.Max.X, area.Max.Y), text, c.Metrics.SmallSize, c.Metrics.FontName, c.Th.Text, TextAlign.Center);
+	}
 
 	private static void MotionCaption(UiContext c, RectI pane, string text)
 	{

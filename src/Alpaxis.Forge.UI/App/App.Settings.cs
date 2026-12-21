@@ -253,6 +253,10 @@ public sealed class SettingsData
 	/// <summary>The version the user chose not to be offered.</summary>
 	[JsonPropertyName("skipUpdate")]
 	public string? SkipUpdate { get; set; }
+
+	/// <summary>The tutorials that were finished or skipped.</summary>
+	[JsonPropertyName("tutorials")]
+	public List<string>? Tutorials { get; set; }
 }
 
 /// <summary>The settings file's JSON shape, described at build time.</summary>
@@ -472,6 +476,7 @@ public sealed partial class ForgeEditor
 		SetUiFont(s.UiFont ?? "", s.UiFontStyle ?? UiFontStyle, s.UiFontSize ?? 0);
 		CustomCss = s.CustomCss ?? CustomCss;
 		SkipUpdate = s.SkipUpdate ?? SkipUpdate;
+		_tutorialsSeen.UnionWith(s.Tutorials ?? [.. Tutorials.Keys]);
 		if (!string.IsNullOrEmpty(s.WorkingDir) && System.IO.Directory.Exists(s.WorkingDir))
 			Assets.SetWorkspace(s.WorkingDir);
 		SetCodeScheme(CodeScheme);
@@ -532,6 +537,7 @@ public sealed partial class ForgeEditor
 			CustomCss = CustomCss,
 			WorkingDir = Assets.Workspace,
 			SkipUpdate = SkipUpdate,
+			Tutorials = [.. _tutorialsSeen],
 		};
 		Host.WriteStore(SettingsStore, JsonSerializer.SerializeToUtf8Bytes(s, SettingsJson.Default.SettingsData));
 	}

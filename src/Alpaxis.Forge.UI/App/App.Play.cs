@@ -302,7 +302,7 @@ public sealed partial class ForgeEditor
 		HandlePlayKeys(c);
 		if (!PlayMode)
 			return;
-		var dt = Math.Max(0, Math.Min(0.1, (now - _playStart).TotalSeconds));
+		var dt = TutorialShown ? 0 : Math.Max(0, Math.Min(0.1, (now - _playStart).TotalSeconds));
 		_playStart = now;
 		UpdatePlay(level, dt);
 	}
