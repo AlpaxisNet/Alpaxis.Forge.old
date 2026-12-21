@@ -14,6 +14,7 @@ namespace Alpaxis.Forge.UI.App;
 
 public sealed partial class ForgeEditor
 {
+	private const string MotionSheet = "_parts.png";
 	private const string MotionPreview = "forge-motion-preview.png";
 	private static readonly Rgba MotionBone = new(0xff, 0xd0, 0x40);
 	private static readonly Rgba MotionJoint = new(0x40, 0xc0, 0xff);
@@ -33,6 +34,7 @@ public sealed partial class ForgeEditor
 	private string _motionStatus = "";
 	private bool _motionBusy;
 	private int _motionDrag = -1;
+	private bool _motionEdit;
 
 	/// <summary>Whether the motion import dialog is shown.</summary>
 	public bool ShowMotion { get; set; }
@@ -40,7 +42,38 @@ public sealed partial class ForgeEditor
 	private void OpenMotion()
 	{
 		_motionStatus = "";
+		var (animation, view, doc) = ActiveGani();
+		if (animation is { Movie: false } && view is not null && doc is not null && !animation.Sprites.Values.Any(sprite => sprite.CustomImage.EndsWith(MotionSheet, StringComparison.OrdinalIgnoreCase)) && MotionCharacter(animation, view.Frame, GaniEffectiveDir(animation, view.Dir)) is { } shown)
+		{
+			_motionName = GoPath.Base(doc.Title.TrimStart('*'));
+			UseMotionImage(shown);
+		}
+		else if (_motionImage is null)
+		{
+			UseMotionImage((Assets.Read("ganis/idle.gani") is { } data ? MotionCharacter(Animation.Parse(data), 0, 2) : null) ?? Assets.Image("images/no.png"));
+		}
 		ShowMotion = true;
+	}
+
+	/// <summary>The character a gani shows in one frame, without its shadow, shield and sword; null when it shows none.</summary>
+	private PixelImage? MotionCharacter(Animation animation, int frame, int direction)
+	{
+		var (picture, _) = GaniRenderer.RenderFrame(animation, frame, animation.SingleDir ? 0 : direction, 1, new Dictionary<string, bool> { ["SPRITES"] = true, ["SHIELD"] = true, ["SWORD"] = true });
+		if (picture.Width < 12 || picture.Height < 16)
+			return null;
+		var plain = new PixelImage(picture.Width, picture.Height);
+		for (var y = 0; y < picture.Height; y++)
+			for (var x = 0; x < picture.Width; x++)
+				plain.Set(x, y, PixelImage.Unpremultiply(picture.At(x, y)));
+		return plain;
+	}
+
+	private void UseMotionImage(PixelImage? image)
+	{
+		_motionImage = image;
+		_motionRig = null;
+		_motionJoints = image is null ? [] : MotionRig.Place(image, []);
+		BuildMotion();
 	}
 
 	/// <summary>The motion import dialog: a character picture with its joints, a video of a person, and the animation made from both.</summary>
@@ -48,7 +81,7 @@ public sealed partial class ForgeEditor
 	{
 		if (Host is not IMotionHost host)
 			return;
-		var w = Math.Min(c.Dp(980), window.Dx - 20);
+		var w = Math.Min(c.Dp(820), window.Dx - 20);
 		var h = Math.Min(c.Dp(560), window.Dy - 20);
 		var r = RectI.From(window.Min.X + (window.Dx - w) / 2, window.Min.Y + (window.Dy - h) / 2, window.Min.X + (window.Dx + w) / 2, window.Min.Y + (window.Dy + h) / 2);
 		c.MarkRect("motionDialog", r);
@@ -57,24 +90,22 @@ public sealed partial class ForgeEditor
 		var title = Rc(r.Min.X, r.Min.Y, r.Max.X, r.Min.Y + 34);
 		c.Fill(title, c.Th.DialogTitle);
 		DialogHeading(c, title, "file-import", "Import Motion", c.Metrics.BodySize);
-		var column = (r.Dx - c.Dp(24)) / 3;
-		var middle = r.Min.X + c.Dp(12) + column;
-		var third = middle + column;
+		var middle = (r.Min.X + r.Max.X) / 2;
 		var panes = r.Max.Y - c.Dp(150);
 		var top = title.Max.Y + c.Dp(48);
 		var dialog = new ButtonOptions { Kind = ButtonKind.Dialog };
-		var imageButton = RectI.From(r.Min.X + c.Dp(12), title.Max.Y + c.Dp(10), r.Min.X + c.Dp(142), title.Max.Y + c.Dp(40));
-		var videoButton = RectI.From(middle + c.Dp(6), imageButton.Min.Y, middle + c.Dp(136), imageButton.Max.Y);
-		if (c.Button(Bs("motionImage"), imageButton, "Choose Image", dialog) && !_motionBusy)
-			Fire(() => MotionImageAsync(host));
-		if (c.Button(Bs("motionVideo"), videoButton, "Choose Video", dialog) && !_motionBusy)
-			Fire(() => MotionVideoAsync(host));
-		c.TextMid(RectI.From(imageButton.Max.X + c.Dp(8), imageButton.Min.Y, middle - c.Dp(6), imageButton.Max.Y), Ellipsis(_motionName, 20), c.Metrics.SmallSize, c.Th.Text, TextAlign.Start);
-		c.TextMid(RectI.From(videoButton.Max.X + c.Dp(8), videoButton.Min.Y, third - c.Dp(6), videoButton.Max.Y), _motionVideo == "" ? "" : Ellipsis(GoPath.Base(_motionVideo), 14) + " (" + _motionLength.ToString("0.0", CultureInfo.InvariantCulture) + " s)", c.Metrics.SmallSize, c.Th.Text, TextAlign.Start);
-		DrawMotionJoints(c, RectI.From(r.Min.X + c.Dp(12), top, middle - c.Dp(6), panes));
-		DrawMotionVideo(c, RectI.From(middle + c.Dp(6), top, third - c.Dp(6), panes));
-		c.TextMid(RectI.From(third + c.Dp(6), imageButton.Min.Y, r.Max.X - c.Dp(12), imageButton.Max.Y), "Preview", c.Metrics.SmallSize, c.Th.Text, TextAlign.Start);
-		DrawMotionResult(c, RectI.From(third + c.Dp(6), top, r.Max.X - c.Dp(12), panes));
+		var choose = RectI.From(r.Min.X + c.Dp(12), title.Max.Y + c.Dp(10), r.Min.X + c.Dp(142), title.Max.Y + c.Dp(40));
+		if (c.Button(Bs("motionFile"), choose, "Choose File", new ButtonOptions { Kind = ButtonKind.Dialog, Tooltip = "A video of a person, or the character to animate: a gani or an image" }) && !_motionBusy)
+			Fire(() => MotionFileAsync(host));
+		c.TextMid(RectI.From(choose.Max.X + c.Dp(8), choose.Min.Y, middle - c.Dp(6), choose.Max.Y), _motionVideo == "" ? "" : Ellipsis(GoPath.Base(_motionVideo), 26) + " (" + _motionLength.ToString("0.0", CultureInfo.InvariantCulture) + " s)", c.Metrics.SmallSize, c.Th.Text, TextAlign.Start);
+		c.TextMid(RectI.From(middle + c.Dp(6), choose.Min.Y, r.Max.X - c.Dp(130), choose.Max.Y), "Gani preview" + (_motionName == "" ? "" : ": " + Ellipsis(_motionName, 26)), c.Metrics.SmallSize, c.Th.Text, TextAlign.Start);
+		_motionEdit = c.Checkbox(Bs("motionEdit"), RectI.From(r.Max.X - c.Dp(116), choose.Min.Y + c.Dp(3), r.Max.X - c.Dp(12), choose.Max.Y - c.Dp(3)), "Edit joints", _motionEdit);
+		DrawMotionVideo(c, RectI.From(r.Min.X + c.Dp(12), top, middle - c.Dp(6), panes));
+		var result = RectI.From(middle + c.Dp(6), top, r.Max.X - c.Dp(12), panes);
+		if (_motionEdit)
+			DrawMotionJoints(c, result);
+		else
+			DrawMotionResult(c, result);
 		var row = panes + c.Dp(10);
 		var x = r.Min.X + c.Dp(12);
 		void Seconds(string id, string label)
@@ -119,7 +150,7 @@ public sealed partial class ForgeEditor
 		var info = Area("motionJoints").Update(c.Frame, pane, _motionImage is null ? PointerCursor.Default : PointerCursor.Pointer);
 		if (_motionImage is not { } image)
 		{
-			MotionHint(c, pane, "Choose the image to animate");
+			MotionHint(c, pane, "Choose a gani or an image of a character");
 			return;
 		}
 		var scale = Math.Min((pane.Dx - 24.0) / image.Width, (pane.Dy - 24.0) / image.Height);
@@ -161,6 +192,8 @@ public sealed partial class ForgeEditor
 		});
 	}
 
+	private int MotionTime(UiContext c) => (int)(c.Frame.Now.Ticks / TimeSpan.TicksPerMillisecond % Math.Max(1, _motionPoses.Count * MotionRig.FrameMilliseconds));
+
 	private static void MotionHint(UiContext c, RectI pane, string text) => c.TextMid(pane, text, c.Metrics.SmallSize, c.Th.Text, TextAlign.Center);
 
 	/// <summary>The video with the points found on the person, playing once it is read and following the reader until then.</summary>
@@ -174,7 +207,7 @@ public sealed partial class ForgeEditor
 			MotionHint(c, pane, _motionBusy && _motionVideo != "" ? "Reading the video..." : "Choose a video of a person");
 			return;
 		}
-		var picture = _motionPictures[_motionBusy ? ^1 : (int)(c.Frame.Now.Ticks / TimeSpan.TicksPerMillisecond / (MotionRig.FrameMilliseconds * 2) % _motionPictures.Count)];
+		var picture = _motionPictures[_motionBusy ? ^1 : Math.Min(MotionTime(c) / (MotionRig.FrameMilliseconds * 2), _motionPictures.Count - 1)];
 		if (_motionShot is null || picture != _motionShown)
 		{
 			var pixels = new byte[picture.Side * picture.Side * 4];
@@ -205,10 +238,10 @@ public sealed partial class ForgeEditor
 		c.MarkRect("motionResult", pane);
 		if (_motionAnimation is not { Frames.Count: > 0 } animation || _motionImage is not { } image)
 		{
-			MotionHint(c, pane, _motionImage is null ? "Needs an image" : "Needs a video");
+			MotionHint(c, pane, _motionImage is null ? "Choose a gani or an image of a character" : _motionBusy ? "Reading the video..." : "Choose a video to see the animation");
 			return;
 		}
-		var frame = animation.FrameAt((int)(c.Frame.Now.Ticks / TimeSpan.TicksPerMillisecond % animation.TotalDuration()));
+		var frame = animation.FrameAt(MotionTime(c));
 		var (picture, box) = GaniRenderer.RenderFrame(animation, frame, 2, 1);
 		var scale = Math.Max(0.1, Math.Min(pane.Dx / (image.Width * 1.8), pane.Dy / (image.Height * 1.5)));
 		scale = scale >= 1 ? Math.Floor(scale) : scale;
@@ -232,7 +265,7 @@ public sealed partial class ForgeEditor
 			if (_motionPoses.Count > 0)
 			{
 				_motionAnimation = _motionRig.Animate(_motionPoses, MotionPreview, _motionOptions);
-				_motionStatus = "Press Create to save the animation and its image.";
+				_motionStatus = _motionName == "" ? "Press Create to save the gani, or choose a gani or an image for another character." : "Press Create to save the gani.";
 			}
 		}
 		catch (InvalidOperationException failure)
@@ -267,35 +300,31 @@ public sealed partial class ForgeEditor
 		Host.RequestFrame();
 	});
 
-	private async Task MotionImageAsync(IMotionHost host)
+	private async Task MotionFileAsync(IMotionHost host)
 	{
-		if (await Host.PickFileAsync(".png", ".gif", ".jpg", ".jpeg", ".bmp").ConfigureAwait(true) is not { } file)
+		if (await host.PickMotionFileAsync().ConfigureAwait(true) is not { Length: > 0 } path)
 			return;
-		if (ImageCodec.Decode(file.Content) is not { } decoded)
+		if (GoPath.Ext(path).ToLowerInvariant() is not (".gani" or ".png" or ".jpg" or ".jpeg" or ".bmp" or ".gif"))
 		{
-			_motionStatus = "This file is not an image that can be read.";
+			await MotionVideoAsync(host, path).ConfigureAwait(true);
 			return;
 		}
-		var image = MotionRig.Cutout(decoded);
-		_motionImage = image;
-		_motionName = file.Name;
-		_motionRig = null;
-		_motionJoints = MotionRig.Place(image, []);
-		BuildMotion();
 		await MotionWorkAsync(async () =>
 		{
+			var data = await Storage.ReadAsync(path).ConfigureAwait(true) ?? throw new InvalidOperationException("This file cannot be read.");
+			var image = GoPath.Ext(path).Equals(".gani", StringComparison.OrdinalIgnoreCase) ? MotionCharacter(Animation.Parse(data), 0, 2) ?? throw new InvalidOperationException("This gani shows no character.") : MotionRig.Cutout(ImageCodec.Decode(data) ?? throw new InvalidOperationException("This file is not an image that can be read."));
+			_motionName = GoPath.Base(path);
+			UseMotionImage(image);
 			await host.PrepareMotionAsync(MotionProgress<string>(text => text)).ConfigureAwait(true);
 			_motionJoints = MotionRig.Place(image, await host.FindPoseAsync(image).ConfigureAwait(true));
 			_motionRig = null;
-			_motionStatus = "Drag the joints to where they belong.";
+			_motionStatus = _motionPoses.Count > 0 ? "" : "Now choose a video of a person.";
 			BuildMotion();
 		}).ConfigureAwait(true);
 	}
 
-	private async Task MotionVideoAsync(IMotionHost host)
+	private async Task MotionVideoAsync(IMotionHost host, string path)
 	{
-		if (await host.PickVideoAsync().ConfigureAwait(true) is not { Length: > 0 } path)
-			return;
 		await MotionWorkAsync(async () =>
 		{
 			await host.PrepareMotionAsync(MotionProgress<string>(text => text)).ConfigureAwait(true);
@@ -327,20 +356,20 @@ public sealed partial class ForgeEditor
 				_motionStatus = "Reading the motion... " + (int)(picture.Done * 100) + "%";
 			Host.RequestFrame();
 		})).ConfigureAwait(true);
-		_motionStatus = _motionImage is null ? "Now choose the image to animate." : "";
+		_motionStatus = "";
 		BuildMotion();
 	});
 
 	private Task MotionCreateAsync() => MotionWorkAsync(async () =>
 	{
 		if (_motionRig is not { } rig || _motionPoses.Count == 0)
-			throw new InvalidOperationException("Choose an image and a video first.");
-		static string Stem(string file) => GoPath.Base(file)[..^GoPath.Ext(file).Length];
-		var name = Stem(_motionName) + "_motion";
+			throw new InvalidOperationException("Choose a video of a person first.");
+		static string Stem(string file) => GoPath.Base(file)[..^GoPath.Ext(file).Length].Replace(' ', '_').Replace(',', '_');
+		var name = Stem(_motionName == "" ? _motionVideo : _motionName) + "_motion";
 		var (poses, options) = (_motionPoses, _motionOptions);
-		if (await Host.SaveFileAsync(name + ".gani", rig.Animate(poses, name + "_parts.png", options).Encode()).ConfigureAwait(true) is not { } saved)
+		if (await Host.SaveFileAsync(name + ".gani", rig.Animate(poses, name + MotionSheet, options).Encode()).ConfigureAwait(true) is not { } saved)
 			return;
-		var sheet = Stem(saved.Name) + "_parts.png";
+		var sheet = Stem(saved.Name) + MotionSheet;
 		var data = rig.Animate(poses, sheet, options).Encode();
 		var picture = ImageCodec.EncodePng(rig.Sheet);
 		if (saved.Path != "")

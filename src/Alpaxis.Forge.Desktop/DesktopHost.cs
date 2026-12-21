@@ -19,9 +19,9 @@ public sealed class DesktopHost(Window window, ForgeSurface surface) : IForgeHos
 {
 	public System.Threading.Tasks.Task PrepareMotionAsync(IProgress<string> progress) => MotionReader.PrepareAsync(progress);
 
-	public async System.Threading.Tasks.Task<string?> PickVideoAsync()
+	public async System.Threading.Tasks.Task<string?> PickMotionFileAsync()
 	{
-		var options = new Avalonia.Platform.Storage.FilePickerOpenOptions { AllowMultiple = false, FileTypeFilter = [new Avalonia.Platform.Storage.FilePickerFileType("Videos") { Patterns = ["*.mp4", "*.mov", "*.m4v", "*.webm", "*.mkv", "*.avi", "*.gif"] }] };
+		var options = new Avalonia.Platform.Storage.FilePickerOpenOptions { AllowMultiple = false, FileTypeFilter = [new Avalonia.Platform.Storage.FilePickerFileType("Videos, ganis and images") { Patterns = ["*.gani", "*.mp4", "*.mov", "*.m4v", "*.webm", "*.mkv", "*.avi", "*.png", "*.gif", "*.jpg", "*.jpeg", "*.bmp"] }] };
 		var files = await window.StorageProvider.OpenFilePickerAsync(options).ConfigureAwait(true);
 		return files.Count == 0 ? null : files[0].TryGetLocalPath();
 	}

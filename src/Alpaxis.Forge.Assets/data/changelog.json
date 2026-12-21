@@ -4,7 +4,7 @@
     "date": "2026-12-21",
     "tag": "Forge",
     "changes": [
-      "Import Motion makes an animation from a character image and a video of a person: check the joints, choose the part of the video, preview it and press Create",
+      "Import Motion makes a gani from a video of a person, with the open gani, another gani or an image as the character: choose the part of the video, watch the preview and press Create",
       "Import Motion and video export fetch the video tools they need on first use on Windows and Linux",
       "Play mode: movement and collision follow the real game, so you stop flush against walls, fences and chests and slide around corners",
       "Play mode: walking into something plays the walk animation, then push; stone blocks and pushable NPCs move, and ledges can be jumped",

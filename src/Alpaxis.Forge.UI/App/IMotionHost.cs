@@ -19,8 +19,8 @@ public interface IMotionHost
 	/// <summary>Makes sure the video reader and the pose finder are there, downloading what is missing.</summary>
 	Task PrepareMotionAsync(IProgress<string> progress);
 
-	/// <summary>Lets the user pick a video; null when they cancel.</summary>
-	Task<string?> PickVideoAsync();
+	/// <summary>Lets the user pick a video, a gani or an image and returns its path; null when they cancel.</summary>
+	Task<string?> PickMotionFileAsync();
 
 	/// <summary>The length of a video in seconds.</summary>
 	Task<double> VideoLengthAsync(string path);
