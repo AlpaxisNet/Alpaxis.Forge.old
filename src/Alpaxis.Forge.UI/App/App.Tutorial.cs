@@ -11,7 +11,11 @@ namespace Alpaxis.Forge.UI.App;
 /// <param name="Title">The heading.</param>
 /// <param name="Text">What it explains.</param>
 /// <param name="Targets">The names of the controls it points at; empty for a callout in the middle of the window.</param>
-internal sealed record TutorialStep(string Title, string Text, params string[] Targets);
+internal sealed record TutorialStep(string Title, string Text, params string[] Targets)
+{
+	/// <summary>The tab of the right panel that has to be open, or -1.</summary>
+	public int RightTab { get; init; } = -1;
+}
 
 public sealed partial class ForgeEditor
 {
@@ -31,10 +35,15 @@ public sealed partial class ForgeEditor
 		],
 		["level"] =
 		[
-			new("Pick tiles", "Click or drag over the tileset to choose what you draw with.", "tileset.palette"),
+			new("Pick tiles", "Click or drag over the tileset to choose what you draw with.", "tileset.palette") { RightTab = 0 },
 			new("Draw them", "Select, Draw, Eraser and Flood Fill.", "levelToolbar:toolSelect", "levelToolbar:toolDraw", "levelToolbar:toolEraser", "levelToolbar:toolFill"),
+			new("Brush size", "How many tiles wide and high you draw at once.", "level.control:brushW", "level.control:brushHDown"),
 			new("Your level", "Scroll to zoom and drag with the middle button to move around. Double-click an NPC, link or sign to edit it.", "canvas"),
-			new("Objects and layers", "Switch between the tileset, saved tile objects, built-in objects such as chests and baddies, and layers.", "right.bar"),
+			new("Move and copy", "With Select, drag a box over tiles, then drag it to move them or use these to cut, copy, paste or delete.", "levelToolbar:cut", "levelToolbar:copy", "levelToolbar:paste", "levelToolbar:delete"),
+			new("Place objects", "Click a baddy, NPC, character, chest, sign or link, then click where it goes in your level. Right-click cancels.", "builtin.group") { RightTab = 2 },
+			new("Links and signs", "Links lead to another level. Select an area, then click Add Link or Add Sign to put one there.", "levelToolbar:editLinks", "levelToolbar:newLink", "levelToolbar:editSigns", "levelToolbar:newSign"),
+			new("Tile objects", "Keep tiles you use often, such as a tree or a house. Select them in your level, then click the plus.", "tile.objectAdd") { RightTab = 1 },
+			new("Layers", "Add makes a new layer. Click a layer to draw on it.", "layers.add", "layers.list") { RightTab = 3 },
 			new("Saved objects", "The .npc files from the objects folder of your files.", "left"),
 			new("Try it", "Walk around in your level. F4 starts and stops it too.", "mainToolbar:play"),
 		],
@@ -93,6 +102,7 @@ public sealed partial class ForgeEditor
 	private string _tutorial = "";
 	private int _tutorialStep;
 	private string _tutorialFolder = "";
+	private int _tutorialRightTab;
 
 	/// <summary>Whether a tutorial callout is on screen.</summary>
 	public bool TutorialShown { get; private set; }
@@ -128,6 +138,8 @@ public sealed partial class ForgeEditor
 
 	private void EndTutorial(UiContext c, bool all)
 	{
+		if (_tutorial == "level")
+			RightTab = _tutorialRightTab;
 		_tutorialsSeen.UnionWith(all ? Tutorials.Keys : [_tutorial]);
 		_tutorial = "";
 		c.Frame.Focus(this);
@@ -162,9 +174,9 @@ public sealed partial class ForgeEditor
 			return;
 		}
 		if (next != _tutorial)
-			(_tutorial, _tutorialStep, _tutorialFolder) = (next, 0, Assets.Workspace);
+			(_tutorial, _tutorialStep, _tutorialFolder, _tutorialRightTab) = (next, 0, Assets.Workspace, RightTab);
 		var all = Tutorials[next];
-		var steps = all.Where(step => step.Targets.Length == 0 || TutorialTarget(c, step, window).Dx > 0).ToList();
+		var steps = all.Where(step => step.Targets.Length == 0 || (step.RightTab >= 0 && c.DebugRects.ContainsKey("right.bar")) || TutorialTarget(c, step, window).Dx > 0).ToList();
 		var at = steps.FindIndex(step => Array.IndexOf(all, step) >= _tutorialStep);
 		if (at < 0)
 		{
@@ -172,6 +184,13 @@ public sealed partial class ForgeEditor
 			return;
 		}
 		var shown = steps[at];
+		if (shown.RightTab >= 0 && shown.RightTab != RightTab)
+		{
+			RightTab = shown.RightTab;
+			TutorialShown = true;
+			c.Invalidate();
+			return;
+		}
 		var folder = shown.Targets is [FolderStep];
 		var move = 0;
 		if (folder && Assets.Workspace != _tutorialFolder)
@@ -252,6 +271,8 @@ public sealed partial class ForgeEditor
 		if (move == 0 || at + move < 0)
 			return;
 		_tutorialStep = Array.IndexOf(all, steps[at + move]);
+		if (steps[at + move].RightTab >= 0)
+			RightTab = steps[at + move].RightTab;
 		c.Invalidate();
 	}
 

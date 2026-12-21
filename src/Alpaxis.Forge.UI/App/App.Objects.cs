@@ -236,6 +236,38 @@ public sealed partial class ForgeEditor
 			OpenNpcEditor(Docs[Active], level.Level.Objects.Count - 1);
 	}
 
+	/// <summary>Adds a link or sign at the tile selection and opens it, or arms it for a click without a selection.</summary>
+	private void AddAtSelection(LevelDocument level, string id, string label)
+	{
+		if (!Selection.Active)
+		{
+			DropOrArm(level, id, new PointI(-1, -1), label);
+			return;
+		}
+		var (x1, y1, x2, y2) = Selection.Normalized();
+		var item = PendingObject(id, x1, y1);
+		if (item is null)
+			return;
+		if (item.Type == LevelObjectKind.Link)
+			(item.Width, item.Height) = (x2 - x1 + 1, y2 - y1 + 1);
+		level.Snapshot();
+		level.AddObject(item);
+		SelectedObject = level.Level.Objects.Count - 1;
+		SelectedObjects.Clear();
+		SelectedObjects.Add(SelectedObject);
+		_status = "Placed " + label;
+		OpenObjectEditorAt(level, SelectedObject);
+	}
+
+	/// <summary>Opens the selected object when it is of a kind.</summary>
+	private void EditSelected(LevelDocument level, LevelObjectKind kind, string label)
+	{
+		if (SelectedObject >= 0 && SelectedObject < level.Level.Objects.Count && level.Level.Objects[SelectedObject].Type == kind)
+			OpenObjectEditorAt(level, SelectedObject);
+		else
+			_status = "Click a " + label + " in the level first";
+	}
+
 	/// <summary>Arms a placement, or places it at once when it was dropped on the level.</summary>
 	public void DropOrArm(LevelDocument level, string id, PointI at, string label)
 	{
