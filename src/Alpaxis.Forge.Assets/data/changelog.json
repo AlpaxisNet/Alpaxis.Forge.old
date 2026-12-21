@@ -4,7 +4,7 @@
     "date": "2026-12-21",
     "tag": "Forge",
     "changes": [
-      "A tutorial points out where everything is on the first start and in each editor, with a Skip Tutorial button; Settings can show it again",
+      "A tutorial points out where everything is on the first start and in each editor and tool, with a Skip Tutorial button; Settings can show it again",
       "Add Link and Add Sign in the level toolbar add one at your selection, and Edit Links and Edit Signs open the selected one",
       "Web version: Set Working Directory works and loads a folder from your computer",
       "Import Motion opens in its own tab and makes a gani from a video of a person, with the open gani, another gani or an image as the character",

@@ -29,7 +29,10 @@ public sealed partial class ForgeEditor
 	public bool ShowConfirm { get; set; }
 
 	/// <summary>Whether any dialog that blocks the editor is open.</summary>
-	public bool AnyDialogOpen() => McpOpen || ShowAbout || ShowSettings || ShowNewFile || ShowDefaults || ShowGmap || ShowPlayer || ShowConfirm || ShowGaniExport || ShowGaniImport || ShowGaniImages || ShowParticleExport || ShowObject || NpcModal is not null || _cssEditor is not null || _tsDlg is not null || _tileDlg != TileDlgNone;
+	public bool AnyDialogOpen() => McpOpen || ShowGmap || ShowPlayer || NpcModal is not null || SmallDialogOpen();
+
+	/// <summary>Whether a dialog without a tutorial is open.</summary>
+	private bool SmallDialogOpen() => ShowAbout || ShowSettings || ShowNewFile || ShowDefaults || ShowConfirm || ShowGaniExport || ShowGaniImport || ShowGaniImages || ShowParticleExport || ShowObject || _cssEditor is not null || _tsDlg is not null || _tileDlg != TileDlgNone;
 
 	/// <summary>Closes the dialogs and menus that closing every modal also takes away.</summary>
 	private void CloseDialogs()

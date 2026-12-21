@@ -78,6 +78,7 @@ public sealed partial class ForgeEditor
 		c.Stroke(r, 2, Rgba.Rgb(0x1a1a1a));
 		c.TextMid(RectI.From(r.Min.X + c.Dp(16), r.Min.Y + c.Dp(2), r.Max.X, r.Min.Y + c.Dp(40)), "MCP Server", 13, Rgba.Rgb(0xc0c0c0), TextAlign.Start);
 		var body = RectI.From(r.Min.X + c.Dp(2), r.Min.Y + c.Dp(40), r.Max.X - c.Dp(2), r.Max.Y - c.Dp(50));
+		c.MarkRect("mcp.body", body);
 		var left = body.Min.X + c.Dp(12);
 		var right = body.Max.X - c.Dp(14);
 		c.WithClip(body, () => DrawMcpBody(c, status, body, left, right));

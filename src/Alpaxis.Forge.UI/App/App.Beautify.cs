@@ -60,6 +60,8 @@ public sealed partial class ForgeEditor
 			}
 			return RectI.From(rect.Min.X + 1, hdr.Max.Y, rect.Max.X - 1, rect.Max.Y - 1);
 		}
+		c.MarkRect("beautify.input", inRect);
+		c.MarkRect("beautify.output", outRect);
 		var inBody = Pane(inRect, "Input", false);
 		var outBody = Pane(outRect, "Output", true);
 		if (b.Script is null || !ReferenceEquals(b.Script.Editor, input))

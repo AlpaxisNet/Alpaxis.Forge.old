@@ -67,6 +67,7 @@ public sealed partial class ForgeEditor
 		c.Fill(content, c.Th.DialogBg);
 		string[] tabNames = ["Character", "Terrain"];
 		var tabX = title.Max.X - 40 - c.Dp(90) * tabNames.Length;
+		c.MarkRect("player.tabs", RectI.From(tabX, title.Min.Y + 4, tabX + c.Dp(90) * tabNames.Length - 2, title.Max.Y));
 		for (var index = 0; index < tabNames.Length; index++)
 		{
 			var tr = RectI.From(tabX + index * c.Dp(90), title.Min.Y + 4, tabX + (index + 1) * c.Dp(90) - 2, title.Max.Y);
@@ -80,6 +81,7 @@ public sealed partial class ForgeEditor
 		else
 			Player = DrawPlayerTab(c, content, Player, "pc", false);
 		var footer = RectI.From(r.Min.X + 2, r.Max.Y - 46, r.Max.X - 2, r.Max.Y - 2);
+		c.MarkRect("player.footer", RectI.From(footer.Max.X - 190, footer.Min.Y + 8, footer.Max.X - 10, footer.Min.Y + 30));
 		bool Button(string id, string label, RectI rect, Rgba bg, Rgba fg)
 		{
 			var info = Area(id).Update(c.Frame, rect, PointerCursor.Pointer);
@@ -138,6 +140,8 @@ public sealed partial class ForgeEditor
 		var left = RectI.From(content.Min.X, content.Min.Y, content.Min.X + colW, content.Max.Y);
 		var mid = RectI.From(left.Max.X, content.Min.Y, content.Max.X - rightW, content.Max.Y);
 		var right = RectI.From(mid.Max.X, content.Min.Y, content.Max.X, content.Max.Y);
+		c.MarkRect("player.look", left);
+		c.MarkRect("player.ganis", mid);
 		c.Fill(right, new Rgba(0x1e, 0x1e, 0x1e));
 		c.Fill(RectI.From(left.Max.X - 1, content.Min.Y, left.Max.X, content.Max.Y), c.Th.PanelDark);
 		c.Fill(RectI.From(mid.Max.X - 1, content.Min.Y, mid.Max.X, content.Max.Y), c.Th.PanelDark);

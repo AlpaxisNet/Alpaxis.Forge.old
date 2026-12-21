@@ -15,6 +15,9 @@ internal sealed record TutorialStep(string Title, string Text, params string[] T
 {
 	/// <summary>The tab of the right panel that has to be open, or -1.</summary>
 	public int RightTab { get; init; } = -1;
+
+	/// <summary>The name of the scrolling area that holds the controls, or empty.</summary>
+	public string Inside { get; init; } = "";
 }
 
 public sealed partial class ForgeEditor
@@ -55,6 +58,15 @@ public sealed partial class ForgeEditor
 			new("Timeline", "Your frames in order. Click one to edit it, drag it to move it.", "gani.timeline"),
 			new("Details", "Settings for the gani, the selected piece and the frame, with its sounds.", "gani.right"),
 			new("Export", "Save it as a GIF or video.", "mainToolbar:exportAnim"),
+			new("Movie Mode", "Make a scene with characters, texts, sprites and sounds instead. Switching removes the sprites of your frames.", "movieMode"),
+		],
+		["movie"] =
+		[
+			new("Add to your scene", "Add a character, text, sprite or sound, or delete the selected one.", "gmAddActor", "gmAddText", "gmAddSprite", "gmAddSound", "gmDeleteItem") { Inside = "gani.right" },
+			new("Your scene", "Drag things where you want them. Moving one on a later frame makes it go there.", "ganiMovieCanvas"),
+			new("Keys", "A key is a frame where the selected thing changes. Use < and > to go between them, + to add one and - to delete it.", "gmPrevKey", "gmAddKey", "gmDelKey", "gmNextKey") { Inside = "gani.right" },
+			new("Timeline", "Every frame of your movie, with the keys marked in color.", "gani.timeline"),
+			new("Export", "Save it as a GIF or video.", "mainToolbar:exportAnim"),
 		],
 		["play"] =
 		[
@@ -74,6 +86,8 @@ public sealed partial class ForgeEditor
 		[
 			new("Script or visual", "Edit the effect as GS2 or with the visual editor.", "peRaw", "peSync", "peVisual"),
 			new("Preview", "Shows your changes live. Scroll to zoom.", "particle.view"),
+			new("Pause", "Makes no new particles until you click it again.", "pePause"),
+			new("Stop", "Pauses and clears the particles on screen.", "peStop"),
 			new("Export", "Save the effect as a GIF, PNG or video.", "peExport"),
 		],
 		["levelgen"] =
@@ -85,16 +99,63 @@ public sealed partial class ForgeEditor
 		],
 		["setshape"] =
 		[
+			new("Load Image", "Put the picture you are making a shape for under the grid.", "ssLoadImage"),
 			new("Tile types", "Choose what a tile does, such as blocking or water.", "setshape.picker"),
 			new("Paint the shape", "Paint the types over your image. Scroll to zoom.", "setshape.canvas"),
+			new("Pencil and Eraser", "Switch between painting and erasing.", "ssPencil", "ssEraser"),
+			new("Generate", "Writes the setshape2 script for your shape.", "ssGenerate"),
+			new("Import", "Paste a setshape2 script to go on with its shape.", "ssImport"),
+			new("Setimgpart", "Switches to cutting: select a part of your image, then Generate writes the setimgpart script for it.", "ssCut"),
 		],
 		["script"] =
 		[
-			new("Script tools", "Save, Beautify, the GScript Reference and Copy All.", "scriptSave", "scriptBeautify", "scriptReference", "scriptCopy"),
+			new("Write", "Suggestions show as you type. Ctrl+Space opens them too, and Tab takes the selected one.", "script.editor"),
+			new("Beautify", "Tidies up the spacing of your script.", "scriptBeautify"),
+			new("GScript Reference", "Look up any function.", "scriptReference"),
+			new("Copy All", "Copies the whole script.", "scriptCopy"),
+			new("Save", "Puts the script back in its NPC.", "scriptSave"),
 		],
 		["beautify"] =
 		[
-			new("Code Beautify", "Paste your script on the left, choose the options, then click here.", "bfRun"),
+			new("Input", "Paste your script here.", "beautify.input"),
+			new("Options", "Choose the language, what to strip and how to indent.", "dd:bfLang", "bfStripComments", "bfStripSpaces", "bfEnable", "dd:bfIndent"),
+			new("Process", "Click to tidy up the script.", "bfRun"),
+			new("Output", "The result. Copy puts it on your clipboard.", "beautify.output"),
+		],
+		["gmap"] =
+		[
+			new("Gmap Generator", "Makes a map of many levels at once. Prefix is what every level name starts with.", "gmPrefix", "gmTileset"),
+			new("Size", "How many levels wide and high the map is, and which one is the center.", "gmW", "gmH", "gmCX", "gmCY"),
+			new("Links and terrain", "Add links between neighboring levels, or let Terrain make a landscape.", "gmLinks", "gmTerrain"),
+			new("Level names", "Number the levels or use letters.", "gmNumbered", "gmLettered"),
+			new("Template", "Pick a level to copy into every level of the map.", "gmTemplate", "gmBrowse", "gmClear"),
+			new("Generate", "Makes the levels and the .gmap file.", "gmGenerate"),
+		],
+		["reference"] =
+		[
+			new("Search", "Type the name of a function.", "ref.query"),
+			new("Results", "Click one to see what it does, with an example.", "ref.results"),
+			new("Your own scripts", "My folders searches scripts on your computer instead.", "ref.source:My folders", "ref.source:Functions"),
+		],
+		["npc"] =
+		[
+			new("Script", "What the NPC does.", "npcEditor"),
+			new("Image", "Click here to pick a picture from your files.", "npc.image"),
+			new("Test", "Checks the script for mistakes.", "npc.npcTest"),
+			new("Save", "Keeps your changes. Cancel drops them.", "npc.npcSave", "npc.npcCancel"),
+		],
+		["player"] =
+		[
+			new("Your look", "The images and colors of your character in play mode.", "player.look"),
+			new("Ganis", "The animations your character uses.", "player.ganis"),
+			new("Character and Terrain", "Terrain is a second look for terrain maps.", "player.tabs"),
+			new("Keep it", "OK saves your changes and closes. Cancel puts everything back.", "player.footer"),
+		],
+		["mcp"] =
+		[
+			new("Turn it on", "Lets AI agents use Forge. Check Enabled, then click Apply.", "mcp.enabled", "mcp.apply") { Inside = "mcp.body" },
+			new("Connect", "Copy the text for your agent and add it there.", "mcp.copy.claude", "mcp.copy.http", "mcp.copy.stdio") { Inside = "mcp.body" },
+			new("Remote Control", "Gives agents the tools of Remote Control too. They act on the live server.", "mcp.rc.enabled", "mcp.rc.apply") { Inside = "mcp.body" },
 		],
 	};
 	private readonly object _tutorialTag = new();
@@ -103,6 +164,7 @@ public sealed partial class ForgeEditor
 	private int _tutorialStep;
 	private string _tutorialFolder = "";
 	private int _tutorialRightTab;
+	private object? _tutorialFocus;
 
 	/// <summary>Whether a tutorial callout is on screen.</summary>
 	public bool TutorialShown { get; private set; }
@@ -115,16 +177,20 @@ public sealed partial class ForgeEditor
 		SaveSettings();
 	}
 
+	private string ToolWindow() => _ref.Open ? "reference" : NpcModal is not null ? "npc" : ShowGmap ? "gmap" : McpOpen ? "mcp" : ShowPlayer ? "player" : "";
+
 	private string NextTutorial()
 	{
 		if (!_tutorialsSeen.Contains("forge"))
-			return "forge";
+			return SmallDialogOpen() || ToolWindow() != "" ? "" : "forge";
+		if (ToolWindow() is { Length: > 0 } tool)
+			return _tutorialsSeen.Contains(tool) ? "" : tool;
 		if (Active < 0 || Active >= Docs.Count)
 			return "";
 		var name = PlayMode ? "play" : Docs[Active].Kind switch
 		{
 			DocKind.Level => "level",
-			DocKind.Gani when Docs[Active].Gani is { Movie: false } => "gani",
+			DocKind.Gani when Docs[Active].Gani is { } animation => animation.Movie ? "movie" : "gani",
 			DocKind.Motion => "motion",
 			DocKind.Particle => "particle",
 			DocKind.LevelGen => "levelgen",
@@ -142,7 +208,7 @@ public sealed partial class ForgeEditor
 			RightTab = _tutorialRightTab;
 		_tutorialsSeen.UnionWith(all ? Tutorials.Keys : [_tutorial]);
 		_tutorial = "";
-		c.Frame.Focus(this);
+		c.Frame.Focus(_tutorialFocus);
 		SaveSettings();
 		c.Invalidate();
 	}
@@ -150,11 +216,13 @@ public sealed partial class ForgeEditor
 	private static RectI TutorialTarget(UiContext c, TutorialStep step, RectI window)
 	{
 		var found = default(RectI);
+		if (step.Inside != "")
+			window = c.DebugRects.GetValueOrDefault(step.Inside);
 		foreach (var name in step.Targets)
 		{
 			if (!c.DebugRects.TryGetValue(name, out var rect))
 				continue;
-			rect = RectI.From(Math.Max(rect.Min.X, window.Min.X), Math.Max(rect.Min.Y, window.Min.Y), Math.Min(rect.Max.X, window.Max.X), Math.Min(rect.Max.Y, window.Max.Y));
+			rect = rect.Intersect(window);
 			if (rect.Dx <= 0 || rect.Dy <= 0)
 				continue;
 			found = found.Dx == 0 ? rect : RectI.From(Math.Min(found.Min.X, rect.Min.X), Math.Min(found.Min.Y, rect.Min.Y), Math.Max(found.Max.X, rect.Max.X), Math.Max(found.Max.Y, rect.Max.Y));
@@ -167,14 +235,18 @@ public sealed partial class ForgeEditor
 	{
 		TutorialShown = false;
 		var next = NextTutorial();
-		if (next == "" || AnyModal() || Menu != "" || DropdownId != "" || _colorDlg is not null || _ref.Open || LinkPickIsOwnedBy(Active))
+		if (next == "" || SmallDialogOpen() || _shotOpen || UpdateOpen || Menu != "" || DropdownId != "" || _colorDlg is not null || LinkPickIsOwnedBy(Active))
 		{
 			if (c.Frame.IsFocused(_tutorialTag))
 				c.Frame.Focus(this);
 			return;
 		}
 		if (next != _tutorial)
+		{
+			if (!c.Frame.IsFocused(_tutorialTag))
+				_tutorialFocus = c.Frame.Keys.Focus ?? this;
 			(_tutorial, _tutorialStep, _tutorialFolder, _tutorialRightTab) = (next, 0, Assets.Workspace, RightTab);
+		}
 		var all = Tutorials[next];
 		var steps = all.Where(step => step.Targets.Length == 0 || (step.RightTab >= 0 && c.DebugRects.ContainsKey("right.bar")) || TutorialTarget(c, step, window).Dx > 0).ToList();
 		var at = steps.FindIndex(step => Array.IndexOf(all, step) >= _tutorialStep);
