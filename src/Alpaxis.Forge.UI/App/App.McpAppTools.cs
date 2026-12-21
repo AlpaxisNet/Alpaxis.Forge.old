@@ -126,6 +126,7 @@ public sealed partial class ForgeEditor
 		ShowConfirm = false;
 		ShowParticleExport = false;
 		ShowGaniImport = false;
+		ShowMotion = false;
 		ShowGaniImages = false;
 		ShowGaniExport = false;
 		_shotOpen = false;
@@ -296,7 +297,7 @@ public sealed partial class ForgeEditor
 			foreach (var (open, id) in new (bool, string)[]
 			{
 				(ShowAbout, "about"), (ShowSettings, "settings"), (ShowNewFile, "newFile"), (ShowDefaults, "openDefault"), (ShowGmap, "gmapGenerator"), (ShowPlayer, "player"), (ShowConfirm, "confirm"),
-				(ShowParticleExport, "particleExport"), (ShowGaniImport, "ganiImport"), (ShowGaniImages, "ganiImages"), (ShowGaniExport, "ganiExport"), (ShowObject, "levelObject"), (_shotOpen, "screenshotOptions"),
+				(ShowParticleExport, "particleExport"), (ShowGaniImport, "ganiImport"), (ShowMotion, "motionImport"), (ShowGaniImages, "ganiImages"), (ShowGaniExport, "ganiExport"), (ShowObject, "levelObject"), (_shotOpen, "screenshotOptions"),
 				(McpOpen, "mcpServer"), (NpcModal is not null, "npcEditor"), (_cssEditor is not null, "customCSS"), (_tsDlg is not null, "tilesets"), (_tileDlg != TileDlgNone, "tileObject"), (_ref.Open, "gscriptReference"),
 			})
 			{

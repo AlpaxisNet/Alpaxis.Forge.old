@@ -266,7 +266,18 @@ public sealed partial class ForgeEditor
 			view.PanY = 0;
 		}
 		if (Overlay("gSplit", "border-all", "Split View", view.Split))
-			view.Split = !view.Split;
+		{
+			if (animation is { SingleDir: true, Movie: false })
+				AskConfirm("This animation has a single direction. Give it four directions to use Split View?", false, () =>
+				{
+					GaniSnapshot(animation, view);
+					GaniFourDirections(animation, view);
+					view.Split = true;
+					GaniDirtyNow();
+				});
+			else
+				view.Split = !view.Split;
+		}
 		if (Overlay("gMirror", "magnet", "Multi Select", view.Mirror))
 			view.Mirror = !view.Mirror;
 		if (Overlay("gGrid", "grid", "Pixel Grid", view.PixelGrid))

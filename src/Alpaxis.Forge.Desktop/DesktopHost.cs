@@ -15,8 +15,23 @@ using Avalonia.Threading;
 
 namespace Alpaxis.Forge.Desktop;
 
-public sealed class DesktopHost(Window window, ForgeSurface surface) : IForgeHost, IForgeMcpHost
+public sealed class DesktopHost(Window window, ForgeSurface surface) : IForgeHost, IForgeMcpHost, IMotionHost
 {
+	public System.Threading.Tasks.Task PrepareMotionAsync(IProgress<string> progress) => MotionReader.PrepareAsync(progress);
+
+	public async System.Threading.Tasks.Task<string?> PickVideoAsync()
+	{
+		var options = new Avalonia.Platform.Storage.FilePickerOpenOptions { AllowMultiple = false, FileTypeFilter = [new Avalonia.Platform.Storage.FilePickerFileType("Videos") { Patterns = ["*.mp4", "*.mov", "*.m4v", "*.webm", "*.mkv", "*.avi", "*.gif"] }] };
+		var files = await window.StorageProvider.OpenFilePickerAsync(options).ConfigureAwait(true);
+		return files.Count == 0 ? null : files[0].TryGetLocalPath();
+	}
+
+	public System.Threading.Tasks.Task<double> VideoLengthAsync(string path) => MotionReader.LengthAsync(path);
+
+	public System.Threading.Tasks.Task<Alpaxis.Forge.Gani.PosePoint[]> FindPoseAsync(Alpaxis.Forge.Imaging.PixelImage image) => MotionReader.FindAsync(image);
+
+	public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Alpaxis.Forge.Gani.PosePoint[]>> ReadMotionAsync(string path, double start, double length, int rate, IProgress<double> progress) => MotionReader.ReadAsync(path, start, length, rate, progress);
+
 	public McpRegistry McpRegistry { get; } = new() { Guard = run => Dispatcher.UIThread.InvokeAsync(run) };
 
 	private McpServer? _mcpServer;
@@ -161,15 +176,18 @@ public sealed class DesktopHost(Window window, ForgeSurface surface) : IForgeHos
 
 	public void PlaySound(byte[] wav, double rate)
 	{
+		if (OperatingSystem.IsWindows())
+		{
+			WaveOutput.Play(wav, rate);
+			return;
+		}
 		try
 		{
 			var file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "forge-" + Guid.NewGuid().ToString("N") + ".wav");
 			System.IO.File.WriteAllBytes(file, wav);
 			string[][] players = OperatingSystem.IsMacOS()
 				? [["afplay", file]]
-				: OperatingSystem.IsWindows()
-					? [["powershell", "-NoProfile", "-Command", "(New-Object Media.SoundPlayer '" + file + "').PlaySync()"]]
-					: [["paplay", file], ["aplay", "-q", file], ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", file]];
+				: [["paplay", file], ["aplay", "-q", file], ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", file]];
 			foreach (var command in players)
 			{
 				var start = new System.Diagnostics.ProcessStartInfo(command[0]) { UseShellExecute = false, CreateNoWindow = true };
@@ -223,7 +241,8 @@ public sealed class DesktopHost(Window window, ForgeSurface surface) : IForgeHos
 		System.IO.Directory.CreateDirectory(folder);
 		try
 		{
-			var start = new System.Diagnostics.ProcessStartInfo("ffmpeg") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+			var program = await DesktopTools.FfmpegAsync().ConfigureAwait(false);
+			var start = new System.Diagnostics.ProcessStartInfo(program) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
 			void Add(params string[] arguments)
 			{
 				foreach (var argument in arguments)
@@ -244,17 +263,17 @@ public sealed class DesktopHost(Window window, ForgeSurface surface) : IForgeHos
 				Add("-filter_complex", filter + mix + "amix=inputs=" + sounds.Count + ":normalize=0[a]", "-map", "0:v", "-map", "[a]", "-c:a", "aac");
 			Add("-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2");
 			if (format == "mp4")
-				Add("-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "pipe:1");
+				Add([.. DesktopTools.Mp4Encoder(program), "-pix_fmt", "yuv420p", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "pipe:1"]);
 			else
 				Add("-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-f", "webm", "pipe:1");
 			System.Diagnostics.Process process;
 			try
 			{
-				process = System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException("video export requires ffmpeg on PATH");
+				process = System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException("ffmpeg did not start");
 			}
-			catch (System.ComponentModel.Win32Exception)
+			catch (System.ComponentModel.Win32Exception failure)
 			{
-				throw new InvalidOperationException("video export requires ffmpeg on PATH");
+				throw new InvalidOperationException("ffmpeg did not start: " + failure.Message, failure);
 			}
 			using (process)
 			{

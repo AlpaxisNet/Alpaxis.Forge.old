@@ -78,7 +78,14 @@ public sealed partial class ForgeEditor
 				}
 				yy += 26;
 			}
-			Check("gSingle", "Single Dir", animation.SingleDir, v => animation.SingleDir = v);
+			Check("gSingle", "Single Dir", animation.SingleDir, v =>
+			{
+				GaniSnapshot(animation, view);
+				if (v)
+					animation.SingleDir = true;
+				else
+					GaniFourDirections(animation, view);
+			});
 			Check("gLoop", "Looped", animation.Loop, v => animation.Loop = v);
 			Check("gCont", "Continuous", animation.Continuous, v => animation.Continuous = v);
 			Check("gAnti", "Antialias", animation.Antialias, v => animation.Antialias = v);
