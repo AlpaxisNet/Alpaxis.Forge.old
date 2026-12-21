@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Alpaxis.Forge.Gani;
 using Alpaxis.Forge.Imaging;
+using Alpaxis.Forge.UI.App;
 using Microsoft.ML.OnnxRuntime;
 
 namespace Alpaxis.Forge.Desktop;
@@ -82,7 +83,7 @@ internal static partial class MotionReader
 	}
 
 	/// <summary>Finds the points of the person in each picture of a part of a video.</summary>
-	public static async Task<IReadOnlyList<PosePoint[]>> ReadAsync(string path, double start, double length, int rate, IProgress<double> progress)
+	public static async Task<IReadOnlyList<PosePoint[]>> ReadAsync(string path, double start, double length, int rate, IProgress<MotionPicture> progress)
 	{
 		var (whole, width, height) = await InfoAsync(path).ConfigureAwait(false);
 		length = Math.Min(length, whole - start);
@@ -107,7 +108,7 @@ internal static partial class MotionReader
 					pose = await Task.Run(() => Find(square, Whole)).ConfigureAwait(false);
 				poses.Add(pose);
 				area = Around(pose, width, height);
-				progress.Report(Math.Min(1, poses.Count / expected));
+				progress.Report(Shrink(square, pose, Math.Min(1, poses.Count / expected)));
 			}
 		}
 		finally
@@ -117,6 +118,20 @@ internal static partial class MotionReader
 		}
 		var text = (await problems.ConfigureAwait(false)).Trim();
 		return poses.Count > 0 ? poses : throw new InvalidOperationException(text == "" ? "The video has no pictures there." : "ffmpeg: " + text);
+	}
+
+	private static MotionPicture Shrink(byte[] square, PosePoint[] pose, double done)
+	{
+		const int Shown = Side / 2;
+		var small = new byte[Shown * Shown * 3];
+		for (var y = 0; y < Shown; y++)
+			for (var x = 0; x < Shown; x++)
+				for (var channel = 0; channel < 3; channel++)
+				{
+					var at = (y * 2 * Side + x * 2) * 3 + channel;
+					small[(y * Shown + x) * 3 + channel] = (byte)((square[at] + square[at + 3] + square[at + Side * 3] + square[at + Side * 3 + 3] + 2) / 4);
+				}
+		return new MotionPicture(done, Shown, small, [.. pose.Select(point => new PosePoint(point.X / 2, point.Y / 2, point.Score))]);
 	}
 
 	private static async Task<(double Length, int Width, int Height)> InfoAsync(string path)

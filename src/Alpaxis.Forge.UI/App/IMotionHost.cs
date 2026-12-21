@@ -6,6 +6,13 @@ using Alpaxis.Forge.Imaging;
 
 namespace Alpaxis.Forge.UI.App;
 
+/// <summary>A picture of a video while it is read.</summary>
+/// <param name="Done">How much of the part is read, from 0 to 1.</param>
+/// <param name="Side">The width and height of the square picture.</param>
+/// <param name="Rgb">Its pixels, three bytes each.</param>
+/// <param name="Pose">The person's points in its pixels.</param>
+public sealed record MotionPicture(double Done, int Side, byte[] Rgb, PosePoint[] Pose);
+
 /// <summary>A host that can find people in pictures and videos. Its tasks throw <see cref="InvalidOperationException"/> with a message for the user when they fail.</summary>
 public interface IMotionHost
 {
@@ -22,5 +29,5 @@ public interface IMotionHost
 	Task<PosePoint[]> FindPoseAsync(PixelImage image);
 
 	/// <summary>Finds the body points of the person in a part of a video, at a number of pictures a second.</summary>
-	Task<IReadOnlyList<PosePoint[]>> ReadMotionAsync(string path, double start, double length, int rate, IProgress<double> progress);
+	Task<IReadOnlyList<PosePoint[]>> ReadMotionAsync(string path, double start, double length, int rate, IProgress<MotionPicture> progress);
 }

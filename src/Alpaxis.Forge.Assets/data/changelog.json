@@ -19,6 +19,7 @@
       "Play mode: pictures and texts that scripts show with showimg are drawn",
       "GS1 scripts can place and control baddies with putcomp, removecompus and compus[], and more GS1 commands and values work",
       "New ganis start with four directions, and Split View offers to add them to a gani that has one",
+      "Open Default is back in the toolbar and lists every gani and level in your working directory, with a filter",
       "The Built-In Objects icons are larger, and Character has its icon back"
     ]
   },

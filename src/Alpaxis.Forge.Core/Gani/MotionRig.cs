@@ -25,7 +25,9 @@ public sealed class MotionRig
 	/// <summary>The time one pose is shown, in milliseconds.</summary>
 	public const int FrameMilliseconds = 50;
 
-	private const double Sure = 0.25;
+	/// <summary>How sure the finder must be of a point for it to count.</summary>
+	public const double Sure = 0.25;
+
 	private const int Head = 0, LeftShoulder = 1, RightShoulder = 2, LeftHip = 7, RightHip = 8;
 
 	/// <summary>The joints a picture has, in the order the rig takes them.</summary>

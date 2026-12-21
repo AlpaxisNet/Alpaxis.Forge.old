@@ -49,6 +49,11 @@ public sealed partial class ForgeEditor
 			CloseModals();
 			OpenNativeFile();
 		}
+		if (AddButton("defaults", "book", "Open Default - ganis and levels from your working directory", ShowDefaults))
+		{
+			CloseModals();
+			OpenDefaults();
+		}
 		if (AddButton("save", "save", "Save (Ctrl+S)", false))
 			SaveActive();
 		if (AddButton("saveAs", "save-as", "Save As", false))

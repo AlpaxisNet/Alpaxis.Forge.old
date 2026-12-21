@@ -30,7 +30,7 @@ public sealed class DesktopHost(Window window, ForgeSurface surface) : IForgeHos
 
 	public System.Threading.Tasks.Task<Alpaxis.Forge.Gani.PosePoint[]> FindPoseAsync(Alpaxis.Forge.Imaging.PixelImage image) => MotionReader.FindAsync(image);
 
-	public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Alpaxis.Forge.Gani.PosePoint[]>> ReadMotionAsync(string path, double start, double length, int rate, IProgress<double> progress) => MotionReader.ReadAsync(path, start, length, rate, progress);
+	public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Alpaxis.Forge.Gani.PosePoint[]>> ReadMotionAsync(string path, double start, double length, int rate, IProgress<MotionPicture> progress) => MotionReader.ReadAsync(path, start, length, rate, progress);
 
 	public McpRegistry McpRegistry { get; } = new() { Guard = run => Dispatcher.UIThread.InvokeAsync(run) };
 
