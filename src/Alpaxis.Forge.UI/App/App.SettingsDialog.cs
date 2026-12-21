@@ -193,6 +193,8 @@ public sealed partial class ForgeEditor
 			y += 26;
 			CheckRow("settingsAutoSave", y, "Auto Save", Autosave, v => Autosave = v);
 			y += 26;
+			CheckRow("settingsAutoReload", y, "Auto Reload Changed Files", AutoReload, v => AutoReload = v);
+			y += 26;
 			CheckRow("settingsShowGrid", y, "Show Grid", ShowGrid, v => ShowGrid = v);
 			y += 26;
 			CheckRow("settingsShowGaniGuides", y, "Show Gani Guides", GaniGuides, v => GaniGuides = v);

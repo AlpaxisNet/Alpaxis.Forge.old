@@ -182,6 +182,10 @@ public sealed class SettingsData
 	[JsonPropertyName("gifAnimations")]
 	public bool? GifAnimations { get; set; }
 
+	/// <summary>Whether files in use are reloaded when they change.</summary>
+	[JsonPropertyName("autoReload")]
+	public bool? AutoReload { get; set; }
+
 	/// <summary>Whether light effects are drawn.</summary>
 	[JsonPropertyName("lightEffects")]
 	public bool? LightEffects { get; set; }
@@ -446,6 +450,7 @@ public sealed partial class ForgeEditor
 		PixelPerfect = s.PixelPerfect ?? PixelPerfect;
 		GaniGuides = s.GaniGuides ?? GaniGuides;
 		GifAnimations = s.GifAnimations ?? GifAnimations;
+		AutoReload = s.AutoReload ?? AutoReload;
 		LightEffects = s.LightEffects ?? LightEffects;
 		ShowPlaceholders = s.ShowPlaceholders ?? ShowPlaceholders;
 		TimelinePreviews = s.TimelinePreviews ?? TimelinePreviews;
@@ -508,6 +513,7 @@ public sealed partial class ForgeEditor
 			PixelPerfect = PixelPerfect,
 			GaniGuides = GaniGuides,
 			GifAnimations = GifAnimations,
+			AutoReload = AutoReload,
 			LightEffects = LightEffects,
 			ShowPlaceholders = ShowPlaceholders,
 			TimelinePreviews = TimelinePreviews,

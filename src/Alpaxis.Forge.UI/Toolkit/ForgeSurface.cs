@@ -135,7 +135,9 @@ public class ForgeSurface : Control
 		var modifiers = Convert(e.KeyModifiers);
 		if ((modifiers & KeyModifiers.Ctrl) != 0 && e.Key == Key.V)
 		{
+			_keys.PostKey(new KeyEventData("V", true, modifiers));
 			_ = PasteAsync();
+			RequestFrame();
 			e.Handled = true;
 			return;
 		}

@@ -106,7 +106,7 @@ public sealed partial class ForgeEditor
 				icon = Assets.Image("images/sign.png");
 				break;
 			case LevelObjectKind.Chest:
-				icon = Assets.Image("images/chest.png");
+				icon = Assets.Image("chest.png") ?? Assets.Image("images/chest.png");
 				break;
 			case LevelObjectKind.Baddy:
 				icon = Assets.Image("images/baddy.png");

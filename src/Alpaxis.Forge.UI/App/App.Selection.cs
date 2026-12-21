@@ -162,6 +162,17 @@ public sealed partial class ForgeEditor
 		_status = "Placed tiles";
 	}
 
+	private void ResetLevelSelection()
+	{
+		CommitFloatingStamp();
+		Selection = default;
+		SelectedObject = -1;
+		SelectedObjects.Clear();
+		_moveTiles = null;
+		_resizeOrig = null;
+		_selecting = _pendingSel = _movingSel = _resizingSel = _pasteActive = _objDragActive = false;
+	}
+
 	private void CancelFloatingStamp()
 	{
 		_floatEd = null;
@@ -269,6 +280,7 @@ public sealed partial class ForgeEditor
 			}
 			if (_objClipboard.Count == 0)
 				return;
+			_clipboard = null;
 			_objClipOX = minX;
 			_objClipOY = minY;
 			if (cut)
@@ -309,6 +321,7 @@ public sealed partial class ForgeEditor
 		}
 		clip.Layers.Add(tiles);
 		_clipboard = clip;
+		_objClipboard = [];
 		if (cut && ReferenceEquals(_floatEd, level))
 		{
 			CancelFloatingStamp();

@@ -3,6 +3,7 @@ import { dotnet } from './_framework/dotnet.js';
 globalThis.forgeStoreGet = key => globalThis.localStorage.getItem('forge:' + key);
 globalThis.forgeStoreSet = (key, value) => globalThis.localStorage.setItem('forge:' + key, value);
 globalThis.forgeStoreRemove = key => globalThis.localStorage.removeItem('forge:' + key);
+globalThis.forgeBase = () => document.baseURI;
 globalThis.forgeSetTitle = title => { document.title = title; };
 
 let audio = null;

@@ -21,6 +21,7 @@ public sealed class AssetCatalog(IAssetSource data)
 	private readonly Dictionary<string, GifAnimation?> _gifs = [];
 	private readonly Dictionary<(string Name, int Size, Rgba Color, bool Tinted), PixelImage?> _icons = [];
 	private readonly Dictionary<string, byte[]> _customImages = [];
+	private readonly Dictionary<string, DateTime> _watched = [];
 	private string _workspace = "";
 	private Dictionary<string, string>? _workspaceIndex;
 	private List<string> _workspaceFiles = [];
@@ -76,6 +77,7 @@ public sealed class AssetCatalog(IAssetSource data)
 			_workspace = folder;
 			_workspaceIndex = null;
 			_workspaceFiles = [];
+			_watched.Clear();
 		}
 		ForgetImages("");
 	}
@@ -115,7 +117,36 @@ public sealed class AssetCatalog(IAssetSource data)
 			if (_customImages.TryGetValue(Path.GetFileName(normal).ToLowerInvariant(), out var custom))
 				return custom;
 		}
-		return TryFindWorkspaceFile(normal, out var found) ? File.ReadAllBytes(found) : null;
+		if (!TryFindWorkspaceFile(normal, out var found))
+			return null;
+		lock (_lock)
+			_watched[found] = File.GetLastWriteTimeUtc(found);
+		return File.ReadAllBytes(found);
+	}
+
+	/// <summary>Forgets the workspace files read so far whose modified time changed, and returns their file names.</summary>
+	public List<string> PollChanges()
+	{
+		List<KeyValuePair<string, DateTime>> watched;
+		lock (_lock)
+			watched = [.. _watched];
+		var changed = new List<string>();
+		foreach (var (path, stamp) in watched)
+		{
+			var now = File.Exists(path) ? File.GetLastWriteTimeUtc(path) : stamp;
+			if (now == stamp)
+				continue;
+			var name = Path.GetFileName(path);
+			lock (_lock)
+			{
+				_watched[path] = now;
+				foreach (var key in _gifs.Keys.Where(key => string.Equals(Path.GetFileName(key), name, StringComparison.OrdinalIgnoreCase)).ToList())
+					_gifs.Remove(key);
+			}
+			ForgetImages(name);
+			changed.Add(name);
+		}
+		return changed;
 	}
 
 	/// <summary>Every file below the workspace folder.</summary>

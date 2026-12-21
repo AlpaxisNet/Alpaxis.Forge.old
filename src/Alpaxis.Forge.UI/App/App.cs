@@ -43,7 +43,14 @@ public sealed partial class ForgeEditor : IThemedScreen
 		var level = new LevelDocument(assets, Art) { Zoom = 2, CenterPending = true };
 		Docs.Add(new Doc { Kind = DocKind.Level, Title = "new 1.nw", Level = level });
 		Active = 0;
+		_reloadTimer = new System.Threading.Timer(_ =>
+		{
+			if (AutoReload)
+				Host.RequestFrame();
+		}, null, 1000, 1000);
 	}
+
+	private readonly System.Threading.Timer _reloadTimer;
 
 	/// <summary>The host program.</summary>
 	public IForgeHost Host { get; }
@@ -61,7 +68,20 @@ public sealed partial class ForgeEditor : IThemedScreen
 	public List<Doc> Docs { get; } = [];
 
 	/// <summary>The index of the active document, or -1.</summary>
-	public int Active { get; set; }
+	public int Active
+	{
+		get => _active;
+		set
+		{
+			var doc = value >= 0 && value < Docs.Count ? Docs[value] : null;
+			if (!ReferenceEquals(doc, _activeDoc))
+				ResetLevelSelection();
+			_active = value;
+			_activeDoc = doc;
+		}
+	}
+	private int _active;
+	private Doc? _activeDoc;
 
 	/// <summary>The palette in force.</summary>
 	public Palette Theme => _theme;
@@ -155,6 +175,7 @@ public sealed partial class ForgeEditor : IThemedScreen
 	{
 		_frameNo++;
 		var frameStart = DateTime.UtcNow;
+		PollFileChanges();
 		var window = c.Frame.Window;
 		_winW = window.Dx;
 		_winH = window.Dy;

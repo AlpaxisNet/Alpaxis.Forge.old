@@ -107,7 +107,7 @@ public sealed class LevelRenderer(AssetCatalog assets, LevelArt art, GaniDrawer 
 					Area(new Rgba(255, 0, 0));
 				break;
 			case LevelObjectKind.Chest:
-				if (assets.Image("images/chest.png") is { } chest && !option.HideChests)
+				if ((assets.Image("chest.png") ?? assets.Image("images/chest.png")) is { } chest && !option.HideChests)
 					c.DrawImage(chest, Box(RectI.From(0, 0, 32, 32)), !option.Smooth);
 				break;
 			case LevelObjectKind.Baddy:

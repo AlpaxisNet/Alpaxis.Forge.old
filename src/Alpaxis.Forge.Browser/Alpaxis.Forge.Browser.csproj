@@ -14,4 +14,8 @@
     <ProjectReference Include="..\Alpaxis.Forge.UI\Alpaxis.Forge.UI.csproj" />
     <ProjectReference Include="..\Alpaxis.Forge.Assets\Alpaxis.Forge.Assets.csproj" />
   </ItemGroup>
+  <Target Name="PackForgeBundle" AfterTargets="Publish" Condition="'$(ForgeBundle)' != ''">
+    <Error Condition="!Exists('$(ForgeBundle)')" Text="ForgeBundle folder not found: $(ForgeBundle)" />
+    <ZipDirectory SourceDirectory="$(ForgeBundle)" DestinationFile="$(PublishDir)wwwroot/bundle.zip" Overwrite="true" />
+  </Target>
 </Project>

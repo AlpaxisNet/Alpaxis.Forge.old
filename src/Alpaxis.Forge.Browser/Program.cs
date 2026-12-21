@@ -19,7 +19,33 @@ namespace Alpaxis.Forge.Browser;
 
 internal static partial class Program
 {
-	private static Task Main() => BuildApp().StartBrowserAppAsync("out");
+	internal const string BundleFolder = "/bundle";
+
+	private static async Task Main()
+	{
+		await LoadBundleAsync().ConfigureAwait(true);
+		await BuildApp().StartBrowserAppAsync("out").ConfigureAwait(true);
+	}
+
+	private static async Task LoadBundleAsync()
+	{
+		try
+		{
+			using var client = new System.Net.Http.HttpClient { BaseAddress = new Uri(PageBase()) };
+			using var response = await client.GetAsync("bundle.zip").ConfigureAwait(true);
+			if (!response.IsSuccessStatusCode)
+				return;
+			await using var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(true);
+			System.IO.Compression.ZipFile.ExtractToDirectory(stream, BundleFolder, true);
+		}
+		catch (Exception error) when (error is System.Net.Http.HttpRequestException or System.IO.InvalidDataException or System.IO.IOException)
+		{
+			Console.Error.WriteLine("bundle.zip: " + error.Message);
+		}
+	}
+
+	[JSImport("globalThis.forgeBase")]
+	private static partial string PageBase();
 
 	private static AppBuilder BuildApp() => AppBuilder.Configure<BrowserApp>().UseForgeFonts();
 }
@@ -34,6 +60,8 @@ internal sealed class BrowserApp : ForgeApplication
 			var host = new BrowserHost(surface);
 			var catalog = new AssetCatalog(new EmbeddedAssets());
 			var editor = new ForgeEditor(host, new MemoryStorage(), catalog);
+			if (System.IO.Directory.Exists(Program.BundleFolder))
+				catalog.SetWorkspace(Program.BundleFolder);
 			surface.Screen = editor;
 			single.MainView = surface;
 		}

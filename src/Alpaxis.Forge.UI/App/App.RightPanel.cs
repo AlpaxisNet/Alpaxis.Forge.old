@@ -142,7 +142,11 @@ public sealed partial class ForgeEditor
 					Fire(async () =>
 					{
 						if (await Host.PickFileAsync(".png", ".gif").ConfigureAwait(true) is { } picked)
+						{
+							if (picked.Path != "")
+								_tilesetSources[picked.Name.ToLowerInvariant()] = picked.Path;
 							AddTilesetFile(level, picked.Name, picked.Content);
+						}
 					});
 				else
 					DeleteTileset(level);

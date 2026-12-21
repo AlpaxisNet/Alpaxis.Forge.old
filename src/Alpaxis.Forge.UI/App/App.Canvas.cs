@@ -66,6 +66,15 @@ public sealed partial class ForgeEditor
 		}
 	}
 
+	private bool ObjectShown(LevelDocument level, LevelObject item) => item.Type switch
+	{
+		LevelObjectKind.Link => level.ShowLinks && FilterLinks,
+		LevelObjectKind.Sign => level.ShowSigns && FilterSigns,
+		LevelObjectKind.Baddy => level.ShowNpcs && FilterNpcs,
+		LevelObjectKind.Npc => level.ShowNpcs && FilterNpcs && (VisChars || !Art.IsCharacter(item.Code)),
+		_ => true,
+	};
+
 	private int ObjectIndexAt(LevelDocument level, PointI p, RectI r, double zoom)
 	{
 		var reach = LevelDocument.Scaled(2048, zoom);
@@ -75,7 +84,7 @@ public sealed partial class ForgeEditor
 		for (var index = level.Level.Objects.Count - 1; index >= 0; index--)
 		{
 			var item = level.Level.Objects[index];
-			if (!level.ObjectOrigin(item, r.Min, zoom).In(near) || !p.In(ObjectScreenRect(level, item, r, zoom)))
+			if (!ObjectShown(level, item) || !level.ObjectOrigin(item, r.Min, zoom).In(near) || !p.In(ObjectScreenRect(level, item, r, zoom)))
 				continue;
 			if (best < 0)
 			{

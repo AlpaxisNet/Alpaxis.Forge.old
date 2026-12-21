@@ -42,6 +42,12 @@ dotnet publish src/Alpaxis.Forge.Desktop/Alpaxis.Forge.Desktop.csproj -c Release
 
 Use `linux-x64`, `osx-x64` or `osx-arm64` as the runtime identifier for the other systems.
 
+The browser build can carry a folder of tilesets and other files, which it resolves by name like a working directory:
+
+```sh
+dotnet publish src/Alpaxis.Forge.Browser -c Release -p:ForgeBundle=path/to/folder
+```
+
 ## Releases and updates
 
 Pushing a tag `v<version>` (or running the "Release Forge" workflow with a version) builds `AlpaxisForge.exe` for Windows and `AlpaxisForge` for Linux, each one file, and publishes them with `update.json`. The version must match `ForgeVersion` in `Directory.Build.props` and the newest entry of `changelog.json`. `update.json` lists each build's size, SHA-256 and an ECDSA P-256 signature made with the repository secret `FORGE_UPDATER_PRIVATE_KEY`; `packaging/update-manifest.py` writes it and checks it against the public key in `src/Alpaxis.Forge.Desktop/Updater.cs`. The editor's "Check for Updates" reads the latest release's `update.json`, downloads the build for its system, checks it and replaces itself.

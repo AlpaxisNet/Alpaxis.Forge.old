@@ -61,13 +61,51 @@ public sealed class McpConfig
 		}
 	}
 
-	/// <summary>The folder that holds the MCP config and endpoint files.</summary>
-	public static string ConfigDir()
+	/// <summary>The per-user folder: <c>%APPDATA%\Alpaxis\Forge</c> on Windows, otherwise <c>~/.alpaxis/Forge</c>.</summary>
+	public static string ConfigDir() => UserFolder.Value;
+
+	private static readonly Lazy<string> UserFolder = new(() => MoveLegacyFolder(LegacyConfigDir(), OperatingSystem.IsWindows() ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Alpaxis", "Forge") : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".alpaxis", "Forge")));
+
+	private static string LegacyConfigDir()
 	{
 		var baseFolder = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
 		if (baseFolder == "")
 			baseFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config");
 		return Path.Combine(baseFolder, "AlpaxisForge");
+	}
+
+	/// <summary>Moves the earlier settings folder to the current one when only the earlier one exists; returns the folder to use.</summary>
+	public static string MoveLegacyFolder(string legacy, string current)
+	{
+		if (Directory.Exists(current) || !Directory.Exists(legacy))
+			return current;
+		try
+		{
+			Directory.CreateDirectory(Path.GetDirectoryName(current)!);
+			try
+			{
+				Directory.Move(legacy, current);
+			}
+			catch (IOException)
+			{
+				CopyFolder(legacy, current);
+				Directory.Delete(legacy, true);
+			}
+			return current;
+		}
+		catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+		{
+			return Directory.Exists(legacy) ? legacy : current;
+		}
+	}
+
+	private static void CopyFolder(string from, string to)
+	{
+		Directory.CreateDirectory(to);
+		foreach (var file in Directory.GetFiles(from))
+			File.Copy(file, Path.Combine(to, Path.GetFileName(file)), true);
+		foreach (var folder in Directory.GetDirectories(from))
+			CopyFolder(folder, Path.Combine(to, Path.GetFileName(folder)));
 	}
 
 	/// <summary>Reads the config from a folder, falling back to defaults for a missing or invalid file.</summary>

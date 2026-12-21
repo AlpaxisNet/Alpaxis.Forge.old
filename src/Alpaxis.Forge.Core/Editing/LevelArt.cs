@@ -97,7 +97,20 @@ public sealed partial class LevelArt(AssetCatalog assets)
 	}
 
 	/// <summary>Finds the sprite of a baddy kind, clamping the kind to the known range.</summary>
-	public bool TryBaddy(int kind, out PixelImage? sheet, out RectI area) => TryOpponent(Math.Min(Math.Max(kind, 0), BaddyTypes - 1), out sheet, out area);
+	public bool TryBaddy(int kind, out PixelImage? sheet, out RectI area)
+	{
+		kind = Math.Min(Math.Max(kind, 0), BaddyTypes - 1);
+		if (Assets.Image("opps.png") is { } opps)
+		{
+			var (x, y, w, h) = BaddyCrops[kind];
+			sheet = opps;
+			area = RectI.From(x, y, x + w, y + h);
+			return true;
+		}
+		return TryOpponent(kind, out sheet, out area);
+	}
+
+	private static readonly (int X, int Y, int W, int H)[] BaddyCrops = [(0, 0, 44, 66), (44, 0, 44, 66), (88, 0, 44, 64), (132, 0, 44, 50), (0, 66, 52, 66), (52, 66, 24, 26), (52, 92, 32, 34), (84, 64, 44, 66), (132, 50, 44, 65), (132, 115, 44, 56)];
 
 	/// <summary>Tells whether an NPC script draws itself as a character.</summary>
 	public bool IsCharacter(string code) => Memo(_characterCodes, code, text => ShowCharacterPattern().IsMatch(text));

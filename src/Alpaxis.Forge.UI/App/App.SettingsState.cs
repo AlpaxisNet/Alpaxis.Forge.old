@@ -77,6 +77,9 @@ public sealed partial class ForgeEditor
 	/// <summary>Whether GIF pictures are animated.</summary>
 	public bool GifAnimations { get; set; } = true;
 
+	/// <summary>Whether files in use are reloaded when their modified time changes.</summary>
+	public bool AutoReload { get; set; } = true;
+
 	/// <summary>Whether light effects are drawn.</summary>
 	public bool LightEffects { get; set; } = true;
 
@@ -152,6 +155,7 @@ public sealed partial class ForgeEditor
 		PixelPerfect = true;
 		GaniGuides = true;
 		GifAnimations = true;
+		AutoReload = true;
 		LightEffects = true;
 		ShowPlaceholders = true;
 		TimelinePreviews = true;

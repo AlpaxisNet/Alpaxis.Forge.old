@@ -89,10 +89,52 @@ public sealed partial class ForgeEditor
 			_status = name + " could not be used: the picture was not found";
 	}
 
+	private readonly Dictionary<string, string> _tilesetSources = [];
+
+	private readonly Dictionary<string, DateTime> _tilesetStamps = [];
+	private DateTime _filePollAt;
+
+	private string TilesetPath(string name) => _tilesetSources.TryGetValue(name.ToLowerInvariant(), out var source) && System.IO.File.Exists(source) ? source : Assets.TryFindWorkspaceFile(name, out var found) ? found : "";
+
+	/// <summary>Once a second, reloads the files in use whose modified time changed.</summary>
+	private void PollFileChanges()
+	{
+		var now = DateTime.UtcNow;
+		if (!AutoReload || now - _filePollAt < TimeSpan.FromSeconds(1))
+			return;
+		_filePollAt = now;
+		var changed = Assets.PollChanges();
+		foreach (var doc in Docs)
+		{
+			if (doc.Level is not { } level || level.TilesetName == "")
+				continue;
+			var path = TilesetPath(level.TilesetName);
+			if (path == "")
+				continue;
+			var stamp = System.IO.File.GetLastWriteTimeUtc(path);
+			var known = _tilesetStamps.TryGetValue(path, out var before);
+			_tilesetStamps[path] = stamp;
+			if ((known && before != stamp) || changed.Contains(level.TilesetName, StringComparer.OrdinalIgnoreCase))
+				RefreshTileset(level);
+		}
+		if (changed.Count > 0)
+			_status = "Reloaded " + string.Join(", ", changed);
+	}
+
 	/// <summary>Reloads the picture of the level's tileset.</summary>
 	private void RefreshTileset(LevelDocument level)
 	{
-		Assets.ForgetImages(level.TilesetName);
+		var name = level.TilesetName;
+		var path = TilesetPath(name);
+		if (path != "")
+		{
+			AddTilesetFile(level, name, System.IO.File.ReadAllBytes(path));
+			Assets.ForgetImages(name);
+			level.ReloadTileset();
+			_status = "Refreshed " + name;
+			return;
+		}
+		Assets.ForgetImages(name);
 		level.ReloadTileset();
 		_status = "Refreshed " + level.TilesetName;
 	}
