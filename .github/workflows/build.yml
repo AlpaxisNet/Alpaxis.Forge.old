@@ -1,0 +1,124 @@
+name: Release Forge
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, for example 1.0.43
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.rid }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            rid: win-x64
+            output: AlpaxisForge.exe
+          - os: ubuntu-24.04
+            rid: linux-x64
+            output: AlpaxisForge
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check release version
+        shell: bash
+        env:
+          RAW_VERSION: ${{ github.event.inputs.version || github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${RAW_VERSION#v}"
+          props="$(grep -m1 -o '<ForgeVersion>[^<]*' Directory.Build.props | cut -d'>' -f2)"
+          changelog="$(grep -m1 -o '"version": *"[^"]*"' src/Alpaxis.Forge.Assets/data/changelog.json | cut -d'"' -f4)"
+          test "$version" = "$props" || { echo "::error::release $version does not match ForgeVersion $props"; exit 1; }
+          test "$version" = "$changelog" || { echo "::error::release $version does not match changelog version $changelog"; exit 1; }
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Publish
+        shell: bash
+        run: dotnet publish src/Alpaxis.Forge.Desktop/Alpaxis.Forge.Desktop.csproj -c Release -r ${{ matrix.rid }} -o bin/${{ matrix.rid }}
+
+      - name: Check single file
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(find bin/${{ matrix.rid }} -maxdepth 1 -type f | wc -l)" -eq 1
+          test -s bin/${{ matrix.rid }}/${{ matrix.output }}
+
+      - name: Upload build
+        uses: actions/upload-artifact@v7
+        with:
+          name: forge-${{ matrix.rid }}
+          if-no-files-found: error
+          retention-days: 14
+          path: bin/${{ matrix.rid }}/${{ matrix.output }}
+
+  publish:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Resolve release version
+        id: version
+        shell: bash
+        env:
+          RAW_VERSION: ${{ github.event.inputs.version || github.ref_name }}
+        run: echo "version=${RAW_VERSION#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Download builds
+        uses: actions/download-artifact@v8
+        with:
+          path: builds
+
+      - name: Collect release files
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-files
+          cp builds/forge-win-x64/AlpaxisForge.exe builds/forge-linux-x64/AlpaxisForge release-files/
+          chmod +x release-files/AlpaxisForge
+
+      - name: Generate and verify update.json
+        shell: bash
+        env:
+          FORGE_UPDATER_PRIVATE_KEY: ${{ secrets.FORGE_UPDATER_PRIVATE_KEY }}
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          test -n "$FORGE_UPDATER_PRIVATE_KEY"
+          key_file="$RUNNER_TEMP/forge-updater.pem"
+          trap 'rm -f "$key_file"' EXIT
+          printf '%s\n' "$FORGE_UPDATER_PRIVATE_KEY" > "$key_file"
+          python3 packaging/update-manifest.py "$RELEASE_VERSION" "$key_file" release-files
+
+      - name: Publish GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          version="$RELEASE_VERSION"
+          gh release create "v${version}" release-files/AlpaxisForge.exe release-files/AlpaxisForge release-files/update.json --repo "$GITHUB_REPOSITORY" --title "Alpaxis Forge v${version}" --notes "$(python3 -c 'import json,sys;print("\n".join("- "+c for c in json.load(open("release-files/update.json"))["notes"]))')" --target "$GITHUB_SHA"

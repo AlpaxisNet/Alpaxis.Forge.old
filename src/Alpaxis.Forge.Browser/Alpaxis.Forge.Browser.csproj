@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <PropertyGroup>
+    <TargetFramework>net11.0-browser</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>AlpaxisForge</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <WasmBuildNative>true</WasmBuildNative>
+    <RunAOTCompilation>true</RunAOTCompilation>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Browser" Version="11.3.23" />
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
+    <PackageReference Include="SkiaSharp.NativeAssets.WebAssembly" Version="4.159.0" />
+    <ProjectReference Include="..\Alpaxis.Forge.UI\Alpaxis.Forge.UI.csproj" />
+    <ProjectReference Include="..\Alpaxis.Forge.Assets\Alpaxis.Forge.Assets.csproj" />
+  </ItemGroup>
+  <Target Name="PackForgeBundle" AfterTargets="Publish" Condition="'$(ForgeBundle)' != ''">
+    <Error Condition="!Exists('$(ForgeBundle)')" Text="ForgeBundle folder not found: $(ForgeBundle)" />
+    <ZipDirectory SourceDirectory="$(ForgeBundle)" DestinationFile="$(PublishDir)wwwroot/bundle.zip" Overwrite="true" />
+  </Target>
+</Project>

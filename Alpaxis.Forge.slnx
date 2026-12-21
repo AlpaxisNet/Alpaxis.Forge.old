@@ -1,0 +1,12 @@
+<Solution>
+  <Project Path="src/Alpaxis.Forge.Core/Alpaxis.Forge.Core.csproj" />
+  <Folder Name="/src/">
+    <Project Path="src/Alpaxis.Forge.Plugin/Alpaxis.Forge.Plugin.csproj" />
+  </Folder>
+  <Project Path="src/Alpaxis.Forge.Assets/Alpaxis.Forge.Assets.csproj" />
+  <Project Path="src/Alpaxis.Forge.Engine/Alpaxis.Forge.Engine.csproj" />
+  <Project Path="src/Alpaxis.Forge.Mcp/Alpaxis.Forge.Mcp.csproj" />
+  <Project Path="src/Alpaxis.Forge.UI/Alpaxis.Forge.UI.csproj" />
+  <Project Path="src/Alpaxis.Forge.Desktop/Alpaxis.Forge.Desktop.csproj" />
+  <Project Path="src/Alpaxis.Forge.Browser/Alpaxis.Forge.Browser.csproj" />
+</Solution>
