@@ -1,5 +1,20 @@
 [
   {
+    "version": "1.0.45",
+    "date": "2026-12-21",
+    "tag": "Forge",
+    "changes": [
+      "Copy and paste works again for tiles and objects, in the same level and between level tabs",
+      "A selection no longer carries over to another level when you switch tabs",
+      "NPCs, characters, links and signs hidden with Visibility can no longer be clicked or moved",
+      "Unticking NPCs, Links or Signs in the Selection Filter keeps them visible but lets you click through them",
+      "Refresh Tileset reads the image again, so edits to the tileset show without loading it another time",
+      "Tilesets and images in use update by themselves when their files change; turn this off with Auto Reload Changed Files in Settings",
+      "Baddies are drawn from opps.png and chests from chest.png when your working folder has them",
+      "Settings are kept in the Alpaxis/Forge folder, and existing settings move there on first start"
+    ]
+  },
+  {
     "version": "1.0.44",
     "date": "2026-12-20",
     "tag": "Forge",

@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Alpaxis.Forge.Assets;
 using Alpaxis.Forge.Editing;
 using Alpaxis.Forge.Geometry;
 using Alpaxis.Forge.Imaging;
@@ -113,30 +114,32 @@ public sealed partial class ForgeEditor
 				continue;
 			var stamp = System.IO.File.GetLastWriteTimeUtc(path);
 			var known = _tilesetStamps.TryGetValue(path, out var before);
+			if (((known && before != stamp) || changed.Contains(level.TilesetName, StringComparer.OrdinalIgnoreCase)) && !RefreshTileset(level))
+				stamp = default;
 			_tilesetStamps[path] = stamp;
-			if ((known && before != stamp) || changed.Contains(level.TilesetName, StringComparer.OrdinalIgnoreCase))
-				RefreshTileset(level);
 		}
 		if (changed.Count > 0)
 			_status = "Reloaded " + string.Join(", ", changed);
 	}
 
-	/// <summary>Reloads the picture of the level's tileset.</summary>
-	private void RefreshTileset(LevelDocument level)
+	/// <summary>Reloads the picture of the level's tileset; false when its file could not be read.</summary>
+	private bool RefreshTileset(LevelDocument level)
 	{
 		var name = level.TilesetName;
 		var path = TilesetPath(name);
 		if (path != "")
 		{
-			AddTilesetFile(level, name, System.IO.File.ReadAllBytes(path));
-			Assets.ForgetImages(name);
-			level.ReloadTileset();
-			_status = "Refreshed " + name;
-			return;
+			if (AssetCatalog.TryReadFile(path) is not { } content)
+			{
+				_status = name + " is in use by another program";
+				return false;
+			}
+			AddTilesetFile(level, name, content);
 		}
 		Assets.ForgetImages(name);
 		level.ReloadTileset();
-		_status = "Refreshed " + level.TilesetName;
+		_status = "Refreshed " + name;
+		return true;
 	}
 
 	/// <summary>Removes the level's tileset from the stored ones.</summary>

@@ -119,9 +119,24 @@ public sealed class AssetCatalog(IAssetSource data)
 		}
 		if (!TryFindWorkspaceFile(normal, out var found))
 			return null;
+		var stamp = File.GetLastWriteTimeUtc(found);
+		var content = TryReadFile(found);
 		lock (_lock)
-			_watched[found] = File.GetLastWriteTimeUtc(found);
-		return File.ReadAllBytes(found);
+			_watched[found] = content is null ? default : stamp;
+		return content;
+	}
+
+	/// <summary>Reads a file; null when another program holds it or it is gone.</summary>
+	public static byte[]? TryReadFile(string path)
+	{
+		try
+		{
+			return File.ReadAllBytes(path);
+		}
+		catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+		{
+			return null;
+		}
 	}
 
 	/// <summary>Forgets the workspace files read so far whose modified time changed, and returns their file names.</summary>

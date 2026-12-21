@@ -40,7 +40,7 @@ public static class ImageCodec
 			foreach (var frame in ImageResult.AnimatedGifFramesFromStream(stream, ReadComponents.RedGreenBlueAlpha))
 				frames.Add((new PixelImage(frame.Width, frame.Height, frame.Data, false), Math.Max(10, frame.DelayInMs)));
 		}
-		catch (InvalidOperationException)
+		catch (Exception error) when (error is InvalidOperationException || error.GetType() == typeof(Exception))
 		{
 			frames.Clear();
 		}
