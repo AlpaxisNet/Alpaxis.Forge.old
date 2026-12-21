@@ -367,7 +367,7 @@ public interface IMidiHost
 /// <summary>Starting the sound outputs when their volumes ask for them, and applying volumes.</summary>
 public static class SoundStartup
 {
-    private const int HighRate = 44100, LowRate = 22050, Buffer = 160, TrackedMusic = 3;
+    private const int HighRate = 44100, LowRate = 22050, Buffer = 160, WebStream = 3;
 
     /// <summary>Opens the mixer when any volume is above zero, at the high rate or else the low one (original 0x5225C0).</summary>
     public static bool OpenMixer(ISoundMixer mixer, params int[] volumes)
@@ -414,19 +414,19 @@ public static class SoundStartup
             return;
         }
         openMixer();
-        if (stream != 0) mixer.SetStream(stream, kind == TrackedMusic ? trackedVolume : soundVolume);
+        if (stream != 0) mixer.SetStream(stream, kind == WebStream ? trackedVolume : soundVolume);
     }
 
-    /// <summary>Applies the music volume to a playing tracked stream (original 0x522690).</summary>
+    /// <summary>Applies the radio volume to a playing web stream, music named by an address with :// (original 0x522690).</summary>
     public static void ApplyTracked(ISoundMixer mixer, int stream, int kind, int volume)
     {
-        if (stream != 0 && kind == TrackedMusic) mixer.SetStream(stream, volume);
+        if (stream != 0 && kind == WebStream) mixer.SetStream(stream, volume);
     }
 
     /// <summary>Applies the sound volume to a playing stream of any other kind (original 0x5226B8).</summary>
     public static void ApplySampled(ISoundMixer mixer, int stream, int kind, int volume)
     {
-        if (stream != 0 && kind != TrackedMusic) mixer.SetStream(stream, volume);
+        if (stream != 0 && kind != WebStream) mixer.SetStream(stream, volume);
     }
 }
 

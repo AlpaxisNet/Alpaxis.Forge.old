@@ -62,26 +62,11 @@ public sealed partial class ForgeEditor
 			if (c.Button(Bs(id), rect, "", new ButtonOptions { Kind = ButtonKind.Toolbar, Active = active, ActiveFill = new Rgba(0x2a, 0x4a, 0x6a), Disabled = blocked }) && !blocked)
 				DropOrArm(level, id, Bs(id).Area.LastPos, label);
 			var image = imageName == "" ? null : Assets.Image("images/" + imageName);
-			var source = default(RectI);
-			var size = new PointI(22, 22);
-			if (id == "placeCharacter")
-			{
-				if (Art.TryOpponent(LevelArt.OpponentCharacter, out var sheet, out source) && !source.IsEmpty)
-				{
-					image = sheet;
-					size = new PointI(22 * source.Dx / source.Dy, size.Y);
-				}
-			}
-			else if (id == "placeLink")
+			var size = new PointI(32, 32);
+			if (id == "placeLink")
 			{
 				image = Icon("arrow-right", IconWhite);
-				size = new PointI(16, 16);
-			}
-			else if (image is not null)
-			{
-				source = image.Bounds;
-				if (id == "placeBaddy")
-					size = new PointI(size.X, 22 * source.Dy / source.Dx);
+				size = new PointI(24, 24);
 			}
 			var top = rect.Min.Y + (rect.Dy - size.Y - 4 - 16) / 2;
 			var icon = RectI.From(0, 0, size.X, size.Y).Add(new PointI(rect.Min.X + (rect.Dx - size.X) / 2, top));
@@ -92,8 +77,6 @@ public sealed partial class ForgeEditor
 				{
 					if (id == "placeLink")
 						c.DrawIcon(image, icon);
-					else if (id == "placeCharacter")
-						c.DrawSubImage(image, source, icon, true);
 					else
 						c.DrawImage(image, icon, true);
 				}

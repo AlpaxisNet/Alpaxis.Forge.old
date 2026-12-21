@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <ForgeVersion>1.0.45</ForgeVersion>
+    <ForgeVersion>1.0.46</ForgeVersion>
     <Version>$(ForgeVersion)</Version>
     <TargetFramework>net11.0</TargetFramework>
     <LangVersion>14.0</LangVersion>

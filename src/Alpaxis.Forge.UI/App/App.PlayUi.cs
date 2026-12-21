@@ -5,11 +5,14 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using Alpaxis.Forge.Editing;
+using Alpaxis.Forge.Engine.Level;
 using Alpaxis.Forge.Geometry;
 using Alpaxis.Forge.Imaging;
 using Alpaxis.Forge.Levels;
 using Alpaxis.Forge.Theme;
 using Alpaxis.Forge.UI.Toolkit;
+using LevelObject = Alpaxis.Forge.Levels.LevelObject;
+using SignText = Alpaxis.Forge.Levels.SignText;
 
 namespace Alpaxis.Forge.UI.App;
 
@@ -45,6 +48,7 @@ public sealed partial class ForgeEditor
 	private bool _playSignOpen;
 	private int _playSignTop;
 	private PixelImage? _playLetters;
+	private string _playLettersFile = "letters.png";
 	private List<PlayLiftRecord> _playLifts = [];
 	private bool _playLinkLoading;
 
@@ -254,7 +258,7 @@ public sealed partial class ForgeEditor
 	private bool TouchPlaySign(LevelDocument level)
 	{
 		var x = PlayX;
-		var y = PlayY - 8;
+		var y = PlayY - 17;
 		if (_playSignOpen || _playDir != 0)
 			return false;
 		var sign = FindSignAt(level, x, y);
@@ -285,23 +289,7 @@ public sealed partial class ForgeEditor
 		var level = PlayingLevel;
 		if (level is null)
 			return;
-		var facing = Facings[_playDir];
-		var fx = PlayX + facing[0] * 32;
-		var fy = PlayY + facing[1] * 32;
-		var blocking = level.TileTypeAt(fx, fy) == 22;
-		var nearby = false;
-		foreach (var item in level.Level.Objects)
-		{
-			if (item.Type != LevelObjectKind.Npc && item.Type != LevelObjectKind.Chest && item.Type != LevelObjectKind.Sign)
-				continue;
-			var placed = level.Placed(item);
-			if (Math.Abs(fx - placed.X * 16) < 32 && Math.Abs(fy - placed.Y * 16) < 32)
-			{
-				nearby = true;
-				break;
-			}
-		}
-		if (blocking || nearby)
+		if (PlaySolid(level, PlayTileX + GrabPoints[_playDir].X, PlayTileY + GrabPoints[_playDir].Y))
 		{
 			SetPlayGani(PGani(5, "grab.gani"));
 			_playGrabbing = true;
@@ -316,10 +304,17 @@ public sealed partial class ForgeEditor
 			ThrowPlayObject();
 			return;
 		}
+		if (_playAttackTimer > 0 || _playFreezeTimer > 0 || _playHidden || _playLedge.Airborne || _scriptWorld is { Self.HalfHearts: <= 0 } or { Frozen: > 0 } or { Disarmed: true })
+			return;
+		_playActing = _playGrabbing = false;
 		SetPlayGani(PGani(6, "sword.gani"));
-		PlaySoundNamed("sword.wav", 1);
+		if (PlayGaniAnim()?.Frames.Exists(frame => frame.Sounds.Count > 0) != true)
+			PlaySoundNamed("sword.wav", 1);
 		_playAttackTimer = 0.45;
 		_playFreezeTimer = 0.15;
+		_playStrikes = 3;
+		if (_scriptWorld is { } world)
+			world.Swing(_playDir, world.Self.X, world.Self.Y);
 		TrySlayBush();
 	}
 
@@ -327,36 +322,13 @@ public sealed partial class ForgeEditor
 	{
 		if (_playSignOpen || _playTouchTimer > 0)
 			return false;
-		var px0 = PlayX - 8;
-		var py0 = PlayY - 7;
-		var px1 = PlayX + 8;
-		var py1 = PlayY + 7;
-		for (var index = 0; index < level.Level.Objects.Count; index++)
+		foreach (var (x, y) in OnlineWorld.TouchSpots[_playDir])
 		{
-			var item = level.Level.Objects[index];
-			if (item.Type != LevelObjectKind.Npc)
-				continue;
-			if (_playNpcLock == index || NpcTouchBody(item.Code) == "")
-				continue;
-			var (w, h) = NpcSize(item);
-			var placed = level.Placed(item);
-			var ox = placed.X * 16;
-			var oy = placed.Y * 16;
-			if (px1 > ox && px0 < ox + w && py1 > oy && py0 < oy + h && SayPlayNpc(level, index))
+			var index = ObjectInBox(level, (PlayTileX + x) * 16, (PlayTileY + y) * 16, (PlayTileX + x) * 16, (PlayTileY + y) * 16);
+			if (index >= 0 && index != _playNpcLock && level.Level.Objects[index].Type == LevelObjectKind.Npc && TouchFunc.IsMatch(level.Level.Objects[index].Code) && SayPlayNpc(level, index))
 				return true;
 		}
 		return false;
-	}
-
-	/// <summary>Mirrors the player's collision against NPCs and chests; it also opens touch dialogues when an NPC blocks movement.</summary>
-	private bool BlockedByObject(LevelDocument level, double nx, double ny)
-	{
-		if (_playNoclip)
-			return false;
-		var index = ObjectInBox(level, nx - 8, ny, nx + 8, ny + 14);
-		if (index >= 0 && level.Level.Objects[index].Type == LevelObjectKind.Npc && _playNpcLock != index)
-			SayPlayNpc(level, index);
-		return index >= 0;
 	}
 
 	/// <summary>Runs the letters and dialogue of an NPC's touch event and reports whether a sign opened.</summary>
@@ -476,10 +448,11 @@ public sealed partial class ForgeEditor
 		var level = PlayingLevel;
 		if (level is null)
 			return;
-		level.Level.SetTile(lift.Layer, lift.X, lift.Y, tiles[0]);
-		level.Level.SetTile(lift.Layer, lift.X, lift.Y + 1, tiles[1]);
-		level.Level.SetTile(lift.Layer, lift.X + 1, lift.Y, tiles[2]);
-		level.Level.SetTile(lift.Layer, lift.X + 1, lift.Y + 1, tiles[3]);
+		for (var cell = 0; cell < 4; cell++)
+			if (lift.Layer == 0)
+				SetPlayTile(level, lift.X + cell / 2, lift.Y + cell % 2, tiles[cell]);
+			else
+				level.Level.SetTile(lift.Layer, lift.X + cell / 2, lift.Y + cell % 2, tiles[cell]);
 		level.Touch();
 	}
 
@@ -498,7 +471,8 @@ public sealed partial class ForgeEditor
 			_playCarrying = type;
 			_playFreezeTimer = 0.2;
 			SetPlayGani("lift.gani");
-			PlaySoundNamed("lift.wav", 1);
+			if (PlayGaniAnim()?.Frames.Exists(frame => frame.Sounds.Count > 0) != true)
+				PlaySoundNamed("lift.wav", 1);
 			return true;
 		}
 		return false;
@@ -520,33 +494,27 @@ public sealed partial class ForgeEditor
 		}
 	}
 
-	private void CheckPlayLinks(LevelDocument level, bool moving)
+	/// <summary>Follows the link a step ahead of the player's middle; a link at the edge of a level needs the player to face that edge.</summary>
+	private void CheckPlayLinks(LevelDocument level)
 	{
-		if (_playWarpCooldown > 0 || !moving || _playLinkLoading)
+		if (_playWarpCooldown > 0 || _playLinkLoading)
 			return;
-		const double HalfWidth = 12.0;
-		const double HalfHeight = 12.0;
-		var centerX = PlayX;
-		var centerY = PlayY + 7;
+		var x = PlayTileX + 1.5 + PlaySteps[_playDir].X;
+		var y = PlayTileY + 2 + PlaySteps[_playDir].Y;
 		var next = new HashSet<int>();
 		for (var index = 0; index < level.Level.Objects.Count; index++)
 		{
 			var item = level.Level.Objects[index];
-			if (item.Type != LevelObjectKind.Link)
+			if (item.Type != LevelObjectKind.Link || x < item.X || y < item.Y || x > item.X + Math.Max(1, item.Width) || y > item.Y + Math.Max(1, item.Height))
 				continue;
-			var width = item.Width < 1 ? 2 : item.Width;
-			var height = item.Height < 1 ? 2 : item.Height;
-			var lx = item.X * 16;
-			var ly = item.Y * 16;
-			if (centerX + HalfWidth + 1 > lx && centerX - HalfWidth - 1 < lx + width * 16 && centerY + HalfHeight + 1 > ly && centerY - HalfHeight - 1 < ly + height * 16)
-			{
-				next.Add(index);
-				if (!_playLinkActive.Contains(index))
-				{
-					TriggerPlayLink(item);
-					return;
-				}
-			}
+			var (left, top) = (Math.Floor(item.X / Board.Size) * Board.Size, Math.Floor(item.Y / Board.Size) * Board.Size);
+			if ((y - top <= 1 && _playDir != 0) || (x - left <= 1 && _playDir != 1) || (y - top >= Board.Size - 1 && _playDir != 2) || (x - left >= Board.Size - 1 && _playDir != 3))
+				continue;
+			next.Add(index);
+			if (_playLinkActive.Contains(index))
+				continue;
+			TriggerPlayLink(item);
+			return;
 		}
 		_playLinkActive = next;
 	}
@@ -681,12 +649,27 @@ public sealed partial class ForgeEditor
 			double.TryParse(to, NumberStyles.Float, CultureInfo.InvariantCulture, out var value);
 			return (value + cell) * 16;
 		}
+		var left = _scripts;
+		var moved = target != PlayingLevel;
+		if (moved)
+		{
+			RestorePlayLifts();
+			StopPlayScripts();
+		}
 		Active = targetIndex;
 		PlayingLevel = target;
+		if (moved)
+		{
+			StartPlayScripts(target);
+			if (left is not null)
+				_scripts?.Carry(left);
+			_playCarried = left is not null;
+		}
 		PlayX = Arrive(link.NextX, PlayX - 24, member.X) + 24;
 		PlayY = Arrive(link.NextY, PlayY - 25, member.Y) + 25;
 		PlayX = Math.Clamp(PlayX, 16, target.Level.Width * 16 - 16);
-		PlayY = Math.Clamp(PlayY, 16, target.Level.Height * 16 - 16);
+		PlayY = Math.Clamp(PlayY, 9, target.Level.Height * 16 - 23);
+		(_playFromX, _playFromY) = (PlayX, PlayY);
 		_playWarpCooldown = 0.5;
 		_playLinkActive = [];
 		_playSignOpen = false;

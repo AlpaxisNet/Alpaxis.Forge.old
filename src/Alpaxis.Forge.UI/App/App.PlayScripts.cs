@@ -18,7 +18,8 @@ public sealed partial class ForgeEditor
 	private List<NwLevel> _scriptSections = [];
 	private readonly Dictionary<(int X, int Y), int> _scriptTiles = [];
 	private int _scriptRows;
-	private double _scriptClock;
+	private bool _playCarried;
+	private readonly Dictionary<string, string> _playGaniScripts = [];
 	private List<LevelObject>? _playNpcView;
 	private RectI _playNpcArea;
 	private List<(string Text, double X, double Y)> _playNpcSays = [];
@@ -37,7 +38,7 @@ public sealed partial class ForgeEditor
 				var nw = new NwLevel();
 				for (var y = 0; y < Board.Size; y++)
 					for (var x = 0; x < Board.Size; x++)
-						nw.Tiles[y * Board.Size + x] = (ushort)Math.Max(0, level.GetTile(0, column * Board.Size + x, row * Board.Size + y));
+						nw.Tiles[y * Board.Size + x] = (ushort)PackTile(level.GetTile(0, column * Board.Size + x, row * Board.Size + y));
 				foreach (var item in level.Objects)
 				{
 					var x = item.X - column * Board.Size;
@@ -46,6 +47,8 @@ public sealed partial class ForgeEditor
 						continue;
 					if (item.Type == LevelObjectKind.Npc)
 						nw.Npcs.Add(new NwNpc(item.Image == "" ? "-" : item.Image, x, y, item.Code));
+					else if (item.Type == LevelObjectKind.Baddy)
+						nw.Baddies.Add(new NwBaddy((int)x, (int)y, item.BaddyType, item.Verses));
 					else if (item.Type == LevelObjectKind.Sign)
 						nw.Signs.Add(new NwSign((int)x, (int)y, item.Text));
 				}
@@ -55,19 +58,21 @@ public sealed partial class ForgeEditor
 		_scriptRows = rows;
 		_scriptSections = sections;
 		_scriptTiles.Clear();
+		_playGaniScripts.Clear();
 		_scripts = new OfflineScripts(sections, rows, name => Assets.ReadWorkspace(name) is { } bytes ? System.Text.Encoding.Latin1.GetString(bytes) : null)
 		{
 			Sizes = name => (Assets.Image(name) ?? Assets.Image("images/" + name)) is { } image ? (image.Width, image.Height) : null,
 		};
 		_scripts.AnimationScript = AnimationScriptOf;
-		_scriptClock = 0;
 		_playNpcView = null;
 	}
 
 	private string AnimationScriptOf(string name)
 	{
 		var file = name.EndsWith(".gani", StringComparison.OrdinalIgnoreCase) ? name : name + ".gani";
-		return (Assets.ReadWorkspace(file) ?? Assets.Read("ganis/" + file)) is { } bytes ? Alpaxis.Forge.Gani.Animation.Parse(bytes).Script : "";
+		if (!_playGaniScripts.TryGetValue(file, out var script))
+			_playGaniScripts[file] = script = (Assets.ReadWorkspace(file) ?? Assets.Read("ganis/" + file)) is { } bytes ? Alpaxis.Forge.Gani.Animation.Parse(bytes).Script : "";
+		return script;
 	}
 
 	private void DrawPlayNpcSays(UiContext c, RectI r, LevelDocument level, double zoom)
@@ -99,31 +104,30 @@ public sealed partial class ForgeEditor
 		PlayWeapons.Clear();
 	}
 
-	/// <summary>Ticks the scripts at twenty times a second and rebuilds the NPCs they show around the player.</summary>
-	private void StepPlayScripts(double dt)
+	/// <summary>Runs one tick of the scripts, baddies and bombs and rebuilds the NPCs shown around the player.</summary>
+	private void StepPlayScripts()
 	{
-		if (_scripts is null)
+		if (_scripts is null || PlayingLevel is not { } level)
 			return;
-		_scriptClock += dt;
-		if (_scriptClock < 0.05)
-			return;
-		_scriptClock = Math.Min(_scriptClock - 0.05, 0.1);
 		var x = Math.Max(0, (PlayX - 24) / 16);
 		var y = Math.Max(0, (PlayY - 25) / 16);
 		if (_scriptWorld is { } previous)
 			previous.KeysDown.AsSpan().Fill(false);
-		if (_scripts.At(x, y) is { } entering)
-		{
-			entering.KeysDown[0] = _keyUp;
-			entering.KeysDown[1] = _keyLeft;
-			entering.KeysDown[2] = _keyDown;
-			entering.KeysDown[3] = _keyRight;
-		}
 		var at = (int)x / Board.Size * _scriptRows + (int)y / Board.Size;
 		var before = at >= 0 && at < _scriptSections.Count ? (ushort[])_scriptSections[at].Tiles.Clone() : null;
-		if (_scripts.Step(x, y, out var retiled) is not { } world)
+		var entered = _scripts.Worlds.Count();
+		var dress = entered == 0 && _scriptWorld is null;
+		if (_scripts.At(x, y) is not { } entering)
 			return;
-		if (retiled && before is not null && PlayingLevel is { } target)
+		if (before is not null && _scripts.Worlds.Count() > entered)
+			entering.Tiles.AsSpan(0, Board.Size * Board.Size).CopyTo(_scriptSections[at].Tiles);
+		EnterPlayWorld(level, entering, dress && !_playCarried);
+		var (fromX, fromY) = (entering.Self.X, entering.Self.Y);
+		if (_scripts.Step(x, y, out _) is not { } world)
+			return;
+		world.StepHurt((sx, sy) => world.Blocked(sx, sy));
+		(PlayX, PlayY) = (PlayX + (world.Self.X - fromX) * 16, PlayY + (world.Self.Y - fromY) * 16);
+		if (before is not null && !before.AsSpan().SequenceEqual(_scriptSections[at].Tiles))
 		{
 			var cx = (int)x / Board.Size * Board.Size;
 			var cy = (int)y / Board.Size * Board.Size;
@@ -133,10 +137,10 @@ public sealed partial class ForgeEditor
 				if (now[cell] == before[cell])
 					continue;
 				var key = (cx + cell % Board.Size, cy + cell / Board.Size);
-				_scriptTiles.TryAdd(key, target.Level.GetTile(0, key.Item1, key.Item2));
-				target.Level.SetTile(0, key.Item1, key.Item2, now[cell]);
+				_scriptTiles.TryAdd(key, level.Level.GetTile(0, key.Item1, key.Item2));
+				level.Level.SetTile(0, key.Item1, key.Item2, UnpackTile(now[cell]));
 			}
-			target.Touch();
+			level.Touch();
 		}
 		_scriptWorld = world;
 		PlayWeapons.Clear();
@@ -146,10 +150,10 @@ public sealed partial class ForgeEditor
 			_playWeaponSel = Math.Max(0, world.SelectedWeapon);
 		var column = (int)x / Board.Size;
 		var row = (int)y / Board.Size;
-		var view = world.ViewLevel();
 		_playNpcArea = RectI.From(column * Board.Size, row * Board.Size, (column + 1) * Board.Size, (row + 1) * Board.Size);
 		world.FadeMessages();
 		_playNpcSays = [.. world.Npcs.Values.Where(npc => npc.Host.Message != "" && !npc.Host.Hidden).Select(npc => (npc.Host.Message, npc.X + column * Board.Size, npc.Y + row * Board.Size))];
-		_playNpcView = [.. view.Npcs.Select(npc => new LevelObject { Type = LevelObjectKind.Npc, Image = npc.Image == "-" ? "" : npc.Image, Code = npc.Script, X = npc.X + column * Board.Size, Y = npc.Y + row * Board.Size })];
+		_playNpcView = [.. world.ViewThings().Select(npc => new LevelObject { Type = LevelObjectKind.Npc, Image = npc.Image == "-" ? "" : npc.Image, Code = npc.Script, X = npc.X + column * Board.Size, Y = npc.Y + row * Board.Size })];
+		HearPlayWorld(level, world);
 	}
 }

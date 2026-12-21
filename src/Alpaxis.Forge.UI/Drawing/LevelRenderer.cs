@@ -107,7 +107,8 @@ public sealed class LevelRenderer(AssetCatalog assets, LevelArt art, GaniDrawer 
 					Area(new Rgba(255, 0, 0));
 				break;
 			case LevelObjectKind.Chest:
-				if ((assets.Image("chest.png") ?? assets.Image("images/chest.png")) is { } chest && !option.HideChests)
+				var chestName = option.Opened?.Invoke(item) == true ? "chestopen.png" : "chest.png";
+				if ((assets.Image(chestName) ?? assets.Image("images/" + chestName)) is { } chest && !option.HideChests)
 					c.DrawImage(chest, Box(RectI.From(0, 0, 32, 32)), !option.Smooth);
 				break;
 			case LevelObjectKind.Baddy:
@@ -405,10 +406,11 @@ public sealed class LevelRenderer(AssetCatalog assets, LevelArt art, GaniDrawer 
 		}
 		IEnumerable<LevelObject> Items()
 		{
+			var objects = option.Hides is { } hides ? doc.Level.Objects.Where(item => !hides(item)) : doc.Level.Objects;
 			if (option.NpcOverride is null)
-				return doc.Level.Objects;
+				return objects;
 			var area = option.NpcOverrideArea;
-			return doc.Level.Objects.Where(item => item.Type != LevelObjectKind.Npc || !new PointI((int)item.X, (int)item.Y).In(area)).Concat(option.NpcOverride);
+			return objects.Where(item => item.Type != LevelObjectKind.Npc || !new PointI((int)item.X, (int)item.Y).In(area)).Concat(option.NpcOverride);
 		}
 		if (option.Actor is null)
 		{
@@ -416,23 +418,25 @@ public sealed class LevelRenderer(AssetCatalog assets, LevelArt art, GaniDrawer 
 				Draw(item);
 			return;
 		}
-		var sorted = new List<(LevelObject Item, double Depth)>();
+		var sorted = new List<(double X, double Depth, Action Draw)>();
 		foreach (var item in Items())
 		{
 			if (Visible(item).Visible && item.Type is LevelObjectKind.Npc or LevelObjectKind.Baddy)
-				sorted.Add((item, art.ObjectDepth(doc.Placed(item))));
+				sorted.Add((item.X, art.ObjectDepth(doc.Placed(item)), () => Draw(item)));
 			else
 				Draw(item);
 		}
+		foreach (var (depth, draw) in option.Live ?? [])
+			sorted.Add((0, depth, draw));
 		var actor = option.Actor;
-		foreach (var (item, depth) in sorted.OrderBy(entry => entry.Depth).ThenBy(entry => entry.Item.X))
+		foreach (var (_, depth, draw) in sorted.OrderBy(entry => entry.Depth).ThenBy(entry => entry.X))
 		{
 			if (actor is not null && depth > option.ActorDepth)
 			{
 				actor();
 				actor = null;
 			}
-			Draw(item);
+			draw();
 		}
 		actor?.Invoke();
 	}

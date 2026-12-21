@@ -231,29 +231,15 @@ public sealed partial class ForgeEditor
 			}
 		}
 		var still = 0;
-		var limit = (int)Math.Ceiling(tiles * 16 / (192 * McpPlayStep)) * 4 + 8;
-		for (var step = 0; step < limit && PlayingLevel == level && still < 4; step++)
+		var limit = (int)Math.Ceiling(tiles / HiddenWalkSpeed) + 48;
+		for (var step = 0; step < limit && PlayingLevel == level && still < 32 && !_playSignOpen; step++)
 		{
-			var x = PlayX;
-			var y = PlayY;
-			var walked = Math.Abs(x - startX) + Math.Abs(y - startY);
-			if (walked >= tiles * 16 - 0.5)
+			var (x, y) = (PlayX, PlayY);
+			if (Math.Abs(x - startX) + Math.Abs(y - startY) >= tiles * 16 - 0.5)
 				break;
-			bool Moved() => Math.Abs(PlayX - x) + Math.Abs(PlayY - y) >= 0.01;
-			var dt = Math.Min(McpPlayStep, Math.Max(0.005, (tiles * 16 - walked) / 192));
 			Key(true);
-			UpdatePlay(level!, dt);
-			while (!Moved() && dt > 0.004 && PlayingLevel == level && !_playSignOpen)
-			{
-				dt /= 2;
-				UpdatePlay(level!, dt);
-			}
-			if (Moved())
-				still = 0;
-			else
-				still++;
-			if (_playSignOpen)
-				break;
+			UpdatePlay(level!, McpPlayStep);
+			still = Math.Abs(PlayX - x) + Math.Abs(PlayY - y) >= 0.01 ? 0 : still + 1;
 		}
 		Key(false);
 	}

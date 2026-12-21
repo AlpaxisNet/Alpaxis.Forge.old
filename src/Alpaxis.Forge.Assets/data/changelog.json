@@ -1,5 +1,28 @@
 [
   {
+    "version": "1.0.46",
+    "date": "2026-12-21",
+    "tag": "Forge",
+    "changes": [
+      "Import Motion makes an animation from a character image and a video of a person: check the joints, choose the part of the video, preview it and press Create",
+      "Import Motion and video export fetch the video tools they need on first use on Windows and Linux",
+      "Play mode: movement and collision follow the real game, so you stop flush against walls, fences and chests and slide around corners",
+      "Play mode: walking into something plays the walk animation, then push; stone blocks and pushable NPCs move, and ledges can be jumped",
+      "Play mode: baddies walk, chase, shoot, hurt you and can be killed",
+      "Play mode: chests open, give their item and show their sign",
+      "Play mode: bombs show when placed, and their blasts break bushes and signs",
+      "Play mode: sounds play right away and in time with their animation",
+      "Play mode: the HUD shows your glove and its level, and the right part of the sword image",
+      "Play mode: the bow shows in the inventory and the HUD even when your working folder has no icon for it",
+      "Play mode: following a link starts the scripts of the level it leads to",
+      "Play mode: NPC scripts see the right tile numbers, keep tile changes made on entering, and block where they are now after moving",
+      "Play mode: pictures and texts that scripts show with showimg are drawn",
+      "GS1 scripts can place and control baddies with putcomp, removecompus and compus[], and more GS1 commands and values work",
+      "New ganis start with four directions, and Split View offers to add them to a gani that has one",
+      "The Built-In Objects icons are larger, and Character has its icon back"
+    ]
+  },
+  {
     "version": "1.0.45",
     "date": "2026-12-21",
     "tag": "Forge",

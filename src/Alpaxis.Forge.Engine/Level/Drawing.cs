@@ -143,6 +143,10 @@ public sealed class HudState
     public int Alignment { get; set; }
     public int MagicPoints { get; set; }
     public bool Marked { get; set; }
+    /// <summary>Whether players cannot be hurt here, shown as a crossed out sword.</summary>
+    public bool NoKilling { get; set; }
+    /// <summary>Whether the level is a sparring zone, shown as its label (level +0x54, 0x53BB28).</summary>
+    public bool Sparring { get; set; }
 }
 
 /// <summary>Where the parts of the heads-up display go, as the original draws them from its status picture (original 0x53B260).</summary>
@@ -179,7 +183,6 @@ public static class HudLayout
     {
         List<HudSprite> sprites = new();
         if ((state.Parts & 2) > 0) sprites.Add(new HudSprite(state.Left + 0x112, state.Top + 0x1e, 0x50, 0x21, 0x78, 0x10));
-        if (state.Marked) sprites.Add(new HudSprite(state.Left + 0xf + 0x9a, state.Top + 0x41 + 0x19 + 4, 0xbe, 0x3c, 0xe, 0xe));
         if ((state.Parts & 1) > 0) AddButtons(state, sprites);
         if ((state.Parts & 0x40) > 0) AddAlignment(state, sprites);
         if ((state.Parts & 0x80) > 0 && state.WeaponsEnabled && state.MagicPoints > 0) AddMagic(state, sprites);
@@ -203,6 +206,9 @@ public static class HudLayout
         int x = state.Left + 0xf, y = state.Top + 0x41;
         sprites.Add(new HudSprite(x, y, 0, 0x61, 0x82, 0x16));
         sprites.Add(new HudSprite(x + 0x16, y + 6, 0, 0x77, state.Alignment, 0xa));
+        if (state.Sparring) sprites.Add(new HudSprite(x + 0x13, y + 3, 0, 0x81, 0x6a, 0x10));
+        if (state.NoKilling) sprites.Add(new HudSprite(x + 0x87, y + 4, 0xb0, 0x3c, 0xe, 0xe));
+        if (state.Marked) sprites.Add(new HudSprite(x + 0x9a, y + 4, 0xbe, 0x3c, 0xe, 0xe));
     }
 
     private static void AddMagic(HudState state, List<HudSprite> sprites)
@@ -973,6 +979,12 @@ public static class ZoomedDraw
 public static class SpriteTable
 {
     public const int ListNumber = 24;
+
+    /// <summary>The picture a sprite is cut from in place of the sprite sheet: the bombs have their own two (original 0x5691CF).</summary>
+    public static string? OwnSheet(int sprite) => sprite is 0x41 or 0x42 or 0x141 ? "bomb1.png" : sprite is 0x15B or 0x15C ? "bomb2.png" : null;
+
+    /// <summary>The picture an explosion's pieces are cut from, by its power (original 0x576039).</summary>
+    public static string FlameSheet(int power) => power >= 3 ? "bomb2.png" : "bomb1.png";
 
     /// <summary>The source rectangle in pixels: the high byte and bits twelve to twenty three give the left and top in half pixels, bits six to eleven and zero to five the width and height in half pixels.</summary>
     public static (int X, int Y, int Width, int Height) Source(uint entry) => ((int)(entry >> 24) * 2, ((int)(entry >> 12) & 0xFFF) * 2, ((int)(entry >> 6) & 0x3F) * 2, ((int)entry & 0x3F) * 2);

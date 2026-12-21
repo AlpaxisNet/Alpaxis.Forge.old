@@ -2022,7 +2022,7 @@ public static class ThrowMessage
 }
 
 /// <summary>Where the things a projectile can strike are, as the step needs them.</summary>
-public sealed record StrikeWorld(bool EditorView, Func<Projectile, double> Ground, double LocalWorldX, double LocalWorldY, double LocalHeight, bool HasLocal, Func<double, double, (object Who, double Height)?> CharacterAt, Func<double, double, (double Height, double Size)?> ThingAt, Func<double, double, bool> SomethingAt, Action Animate);
+public sealed record StrikeWorld(bool EditorView, Func<Projectile, double> Ground, double LocalWorldX, double LocalWorldY, double LocalHeight, bool HasLocal, Func<double, double, (object Who, double Height)?> CharacterAt, Func<double, double, (double Height, double Size)?> ThingAt, Func<double, double, bool> SomethingAt, Action Animate, double Gravity = 2);
 
 /// <summary>One tick of a projectile.</summary>
 public static class ProjectileStep
@@ -2047,7 +2047,7 @@ public static class ProjectileStep
         }
         else
         {
-            projectile.VerticalSpeed -= 2.0 / 20.0;
+            projectile.VerticalSpeed -= world.Gravity / 20.0;
             double before = world.Ground(projectile);
             projectile.Height = before + projectile.VerticalSpeed;
             gone = (projectile.VerticalSpeed < 0 && before + projectile.VerticalSpeed + 0.1 <= world.Ground(projectile)) || world.Ground(projectile) > 170.0;
@@ -2201,6 +2201,72 @@ public static class OverlayMessage
             for (int at = overlays.Count - 1; at >= 0; at--)
                 if (!named.Contains(overlays[at])) overlays.RemoveAt(at);
     }
+}
+
+/// <summary>Writing the own player's shared pictures, the weapons' numbers under 200: changes since the last report, and everything again every hundredth time (original 0x540B08, 0x563104).</summary>
+public sealed class OverlayReport
+{
+    private const int Shared = 200, Again = 100, LayerBase = 33, NumberBase = 42, ScreenLayers = 10;
+    private const string NoClip = " ";
+    private static readonly string Plain = new((char)232, 4), Unzoomed = ((char)42).ToString();
+    private readonly record struct Shown(string Image, double X, double Y, int Layer, string Clip, string Colour, string Zoom, int Mode);
+    private readonly List<(int Number, Shown Now)> _sent = new();
+    private int _countdown;
+
+    public string Write(IEnumerable<NpcScriptHost> weapons)
+    {
+        List<(int Number, Shown Now)> current = new();
+        foreach (NpcScriptHost host in weapons)
+            foreach (int number in host.Images.Keys)
+                if (number is >= 0 and < Shared && current.All(item => item.Number != number)) current.Add((number, Read(host, number)));
+        if (_sent.Count == 0 && current.Count > 0) _countdown = 0;
+        bool full = --_countdown < 0;
+        if (full) _countdown = Again;
+        System.Text.StringBuilder message = new(full ? ")" : "");
+        if (!full)
+            foreach ((int number, Shown last) in _sent)
+            {
+                int at = current.FindIndex(item => item.Number == number);
+                string changes = at < 0 ? "  " : Properties(current[at].Now, last);
+                if (changes.Length > 0) message.Append((char)(number + NumberBase)).Append(changes);
+            }
+        foreach ((int number, Shown now) in current)
+            if (full || _sent.All(item => item.Number != number)) message.Append((char)(number + NumberBase)).Append(Properties(now, null));
+        _sent.Clear();
+        _sent.AddRange(current);
+        return message.ToString();
+    }
+
+    private static Shown Read(NpcScriptHost host, int number)
+    {
+        (string picture, double x, double y) = host.Images[number];
+        string image = host.ImageAnimations.TryGetValue(number, out OnlinePlayer? figure) ? $"&{figure.Direction},{figure.Gani}"
+            : host.ImagePolygons.TryGetValue(number, out IReadOnlyList<double>? places) ? "#2" + string.Concat(places.Select(place => "," + (Math.Round(place * 16) / 16).ToString(System.Globalization.CultureInfo.InvariantCulture)))
+            : host.ImageTexts.TryGetValue(number, out string? text) ? "@" + text : picture;
+        string clip = host.ImageParts.TryGetValue(number, out var part) && part.Width > 0 && part.Height > 0
+            ? new string(new[] { '!', (char)(32 + (part.X >> 7 & 127)), (char)(32 + (part.X & 127)), (char)(32 + (part.Y >> 7 & 127)), (char)(32 + (part.Y & 127)), (char)(32 + Math.Min(part.Width, 220)), (char)(32 + Math.Min(part.Height, 220)) }) : NoClip;
+        (byte red, byte green, byte blue) = host.ImageColours.TryGetValue(number, out var colour) ? colour : ((byte)255, (byte)255, (byte)255);
+        double alpha = host.ImageAlpha.TryGetValue(number, out double solid) ? solid : 1;
+        string colours = new(new[] { (char)(32 + Math.Round(red / 255.0 * 200)), (char)(32 + Math.Round(green / 255.0 * 200)), (char)(32 + Math.Round(blue / 255.0 * 200)), (char)(32 + Math.Round(alpha * 200)) });
+        double zoom = host.ImageZoom.TryGetValue(number, out double times) ? times : 1;
+        return new(image, x, y, host.ImageLayers.TryGetValue(number, out int layer) ? layer : 1, clip, colours, ((char)(32 + Math.Min(Math.Round(zoom * 10), 200))).ToString(), host.ImageModes.GetValueOrDefault(number));
+    }
+
+    private static string Properties(Shown now, Shown? last)
+    {
+        System.Text.StringBuilder text = new();
+        if (last?.Image != now.Image) text.Append(' ').Append((char)(32 + Math.Min(now.Image.Length, 223))).Append(now.Image.AsSpan(0, Math.Min(now.Image.Length, 223)));
+        if (now.Layer != (last?.Layer ?? 1)) text.Append('#').Append((char)(LayerBase + now.Layer));
+        if (last is not { } was || Math.Round(was.X * 2) != Math.Round(now.X * 2)) text.Append('!').Append(Place(now.X, now.Layer));
+        if (last is not { } held || Math.Round(held.Y * 2) != Math.Round(now.Y * 2)) text.Append('"').Append(Place(now.Y, now.Layer));
+        if (now.Clip != (last?.Clip ?? NoClip)) text.Append('$').Append(now.Clip);
+        if (now.Colour != (last?.Colour ?? Plain)) text.Append('%').Append(now.Colour);
+        if (now.Zoom != (last?.Zoom ?? Unzoomed)) text.Append('&').Append(now.Zoom);
+        if (last is null && now.Mode != 0) text.Append('(').Append((char)(32 + now.Mode));
+        return text.ToString();
+    }
+
+    private static char Place(double value, int layer) => (char)(32 + (layer >= ScreenLayers ? Math.Round(Math.Clamp(value, 0, 440) / 2) : Math.Round(Math.Clamp(value, -2, 64) * 2)));
 }
 
 /// <summary>A level or player the removal of a thing has to clear it from: the lists it may be in, and the things it owns that point back at it.</summary>
@@ -2402,12 +2468,13 @@ public static class PathQueue
 public static class PathAdvance
 {
     private const double TickTime = 0.05, Finished = 0.0001;
-    private const int Turns = 0x10;
+    private const int Turns = 0x10, StopsAtWater = 0x20, StopsAtWalls = 4;
 
-    /// <summary>One tick of the first leg: it starts at its start, covers an equal share of what is left for each remaining twentieth of a second, turns the thing the way it goes when the kind asks, and ends at its end (original 0x55F164, without its obstacle and riding checks).</summary>
-    public static void Run(List<PathStep> queue, Func<(double X, double Y)> place, Action<double, double> move, Action<int> face)
+    /// <summary>One tick of the first leg: it starts at its start, covers an equal share of what is left for each remaining twentieth of a second, turns the thing the way it goes when the kind asks, and ends at its end (original 0x55F164; a leg of kind 0x40 then sets a player's numbered animation: idle when it stopped or the queue ran out, walkslow under half a tile a tick, else walk).</summary>
+    public static void Run(List<PathStep> queue, Func<(double X, double Y)> place, Action<double, double> move, Action<int> face, Func<double, double, int, bool>? water = null, Func<double, double, int, bool>? wall = null, Action<int>? animate = null)
     {
         if (queue.Count == 0) return;
+        (double X, double Y) before = place();
         PathStep leg = queue[0];
         if (!leg.Done)
         {
@@ -2421,14 +2488,31 @@ public static class PathAdvance
             double across = leg.DeltaX / ticks, down = leg.DeltaY / ticks;
             if ((leg.Kind & Turns) != 0) face(Math.Abs(across) > Math.Abs(down) ? across < 0 ? 1 : 3 : down < 0 ? 0 : 2);
             (double X, double Y) at = place();
+            int way = Math.Abs(across) > Math.Abs(down) ? across < 0 ? 1 : 3 : down < 0 ? 0 : 2;
+            if ((leg.Kind & StopsAtWater) != 0 && water?.Invoke(at.X + across, at.Y + down, way) == true || (leg.Kind & StopsAtWalls) != 0 && wall?.Invoke(at.X + across, at.Y + down, way) == true)
+            {
+                queue.Clear();
+                Animated(leg, queue, before, place(), animate);
+                return;
+            }
             move(at.X + across, at.Y + down);
             leg.DeltaX -= across;
             leg.DeltaY -= down;
             leg.Speed -= TickTime;
         }
-        if (leg.Speed >= Finished) return;
-        move(leg.EndX, leg.EndY);
-        queue.RemoveAt(0);
+        if (leg.Speed < Finished)
+        {
+            move(leg.EndX, leg.EndY);
+            queue.RemoveAt(0);
+        }
+        Animated(leg, queue, before, place(), animate);
+    }
+
+    private static void Animated(PathStep leg, List<PathStep> queue, (double X, double Y) before, (double X, double Y) after, Action<int>? animate)
+    {
+        if ((leg.Kind & 0x40) == 0 || animate is null) return;
+        (double movedX, double movedY) = (Math.Abs(before.X - after.X), Math.Abs(before.Y - after.Y));
+        animate(queue.Count == 0 || movedX < Finished && movedY < Finished ? 0 : movedX < 0.5 && movedY < 0.5 ? 2 : 1);
     }
 }
 
@@ -3981,7 +4065,7 @@ public static class MoveQueue
         bool turns = (step.Flags & 0x40) != 0;
         (double beforeX, double beforeY) = (s.X, s.Y);
         bool script = false, finished = false;
-        int count = (int)Math.Floor(step.Time / 0.1);
+        int count = (int)Math.Floor(step.Time / 0.05);
         if (count <= 0) { step.Time = 0; }
         else
         {
@@ -3997,8 +4081,8 @@ public static class MoveQueue
                 if ((step.Flags & 4) != 0 && s.Blocked(s.Column * 64 + nx, s.Row * 64 + ny)) blocked = true;
                 if ((step.Flags & 0x20) != 0 && s.HasOwner && s.OwnerBlocked(nx, ny)) blocked = true;
             }
-            if (blocked) { script = (step.Flags & 8) != 0; finished = true; }
-            else { s.X += dx; s.Y += dy; step.Dx -= dx; step.Dy -= dy; step.Time -= 0.1; }
+            if (blocked) { script = (step.Flags & 8) != 0; finished = true; s.Queue.Clear(); }
+            else { s.X += dx; s.Y += dy; step.Dx -= dx; step.Dy -= dy; step.Time -= 0.05; }
         }
         if (!finished && step.Time < s.Epsilon)
         {
@@ -4271,7 +4355,7 @@ public sealed class KeyDownSteps
     public int MapWidth, MapHeight, MapCellsAcross, MapCellsDown, ViewWidth, ViewHeight, CursorX, CursorY, OwnerKind;
     public double X, Y;
     public Action<int> SetMode = _ => { }, SetState = _ => { }, MenuKey = _ => { }, Editor = _ => { }, SelectWeapon = _ => { }, SelectItem = _ => { }, SetAnimation = _ => { }, FlagOff = _ => { };
-    public Action Wading = () => { }, CloseMap = () => { }, PauseOff = () => { }, CycleItem = () => { }, Refresh = () => { }, HideMap = () => { }, Key = () => { };
+    public Action Revive = () => { }, Wading = () => { }, CloseMap = () => { }, PauseOff = () => { }, CycleItem = () => { }, Refresh = () => { }, HideMap = () => { }, Key = () => { };
     public Func<int> NextItem = () => 0;
     public Func<int, bool> UseItem = _ => false;
     public Action<int, double, double> DropItem = (_, _, _) => { };
@@ -4303,7 +4387,7 @@ public static class KeyDown
                 return;
             }
             if (s.Mode == 1 && s.Page == 2) { s.MenuKey(key); return; }
-            if ((s.Mode == 2 && s.StateTimer < 0x1C) || s.Mode == 4) { s.Wading(); return; }
+            if ((s.Mode == 2 && s.StateTimer >= 0x1C) || s.Mode == 4) { s.Revive(); return; }
             if (key == 10)
             {
                 if (s.State == 0xB) return;
@@ -4406,7 +4490,7 @@ public static class KeyDown
 /// <summary>A thing in flight after being thrown (the records stepped by 0x577A14).</summary>
 public sealed class FlyingThing
 {
-    public int Kind, Timer, Direction, Team;
+    public int Kind, Timer, Direction, Team, Owner = -1, BombPower;
     public double X, Y, GroundY;
     public bool HasCarried, Marked, HasSpawn, IsThing;
 }
@@ -4495,8 +4579,10 @@ public static class FlightStep
 /// <summary>A shot in flight (the arrow, bomb-less projectile records stepped by 0x576EFC).</summary>
 public sealed class ShotThing
 {
-    public int Kind, Team, Bounce, Origin, Mode;
+    public int Kind, Team, Bounce, Origin, Mode, Owner = -1;
     public double X, Y, Dx, Dy;
+    /// <summary>How far right in the sprite sheet its picture sits: 32 pixels a mode for fire, blast and nuke shots (original 0x576E82).</summary>
+    public int PictureShift => Mode is >= 1 and <= 3 ? Mode * 32 : 0;
 }
 
 /// <summary>What the shot step 0x576EFC reads of the player and asks of the level.</summary>
@@ -5186,7 +5272,7 @@ public sealed class PlayerRoundSteps
 {
     public double Health;
     public int Mode, Features, Counter, Timer25C, TextTimer, EmoticonTimer, FreezeTime, Timer358, Timer268, Timer354, Timer1DC, HeldKind, Direction, LevelFlag54;
-    public bool HasLevel = true, Blocked, EditMode, EditorFlag, AwaitingLevel, KeyMoved, DefaultMovement, GlowFlag, ShadowFlag, HasText, HasEditor, HasHeld, OverlayStays, HasOverlay, EditorActive, MapKeyReady, SecondSwitch;
+    public bool HasLevel = true, Blocked, EditMode, EditorFlag, AwaitingLevel, KeyMoved, DefaultMovement, GlowFlag, ShadowFlag, HasText, HasEditor, HasHeld, OverlayStays, HasOverlay, Ghost, MapKeyReady, SecondSwitch;
     public bool[] Cells = new bool[9];
     public Action<int> SetMode = _ => { }, SetState = _ => { }, SetFreeze = _ => { }, Resync = _ => { };
     public Action NoticeEditor = () => { }, ClearText = () => { }, MoveOverlay = () => { }, FreeOverlay = () => { }, Virtual = () => { }, KeyStep = () => { }, KeyMove = () => { }, StateStep = () => { }, Poll = () => { }, Settle = () => { }, ObjectsStep = () => { };
@@ -5282,7 +5368,7 @@ public static class PlayerRound
                 }
                 s.EdgeScan();
             }
-            if (s.EditorActive) s.Animate("ghostani");
+            if (s.Ghost) s.Animate("ghostani");
             s.Sprite();
             s.Layer(true);
             if (s.SecondSwitch) s.Layer(false);
@@ -5804,6 +5890,11 @@ public sealed class LedgeJump
     private int _strides, _left, _direction;
     private (double X, double Y) _from;
 
+    private static readonly double[] Sideways = { 1, 1.5, 2, 2.5, 3, 3, 3, 3 };
+
+    /// <summary>Where the shadow under the jump is drawn while two to eight ticks are left, one tile right of the place and at the take-off height moved by the way (original 0x56959B to 0x569675).</summary>
+    public (double X, double Y)? Shadow(double x) => _left is < 2 or > 8 ? null : (x + 1, _from.Y + 2.375 + _direction switch { 0 => -(9 - _left) / 8.0 * 5, 2 => 7, _ => Sideways[8 - _left] });
+
     /// <summary>Whether a jump is under way.</summary>
     public bool Airborne => _left > 0;
 
@@ -5846,16 +5937,22 @@ public sealed class ShoveState
     /// <summary>The step on which the move routine runs the push (the counter at 0x1C, original 0x535CE9).</summary>
     public bool Shoves => blocked == 0x1C;
 
+    /// <summary>Whether the push animation shows: 18 or more steps against shut ground (original 0x53620A).</summary>
+    public bool Pushing => blocked >= 0x12;
+
+    /// <summary>Forgets grabbing, pulling and the steps of pushing, as reviving does (original 0x5292CE).</summary>
+    public void Reset() => (Grabbing, pulled, blocked) = (false, 0, 0);
+
     /// <summary>The action key goes down or up: grabbing starts when the spot ahead is shut and ends with the key.</summary>
     public void Action(bool down, bool shutAhead) => (Grabbing, pulled) = (down && shutAhead, 0);
 
-    /// <summary>One step: the animation to hold, or nothing. While grabbing, walking away from the faced side pulls; walking into shut ground without sliding for 18 steps pushes.</summary>
-    public string Step(int facing, int? walking, bool stopped)
+    /// <summary>One step: the animation to hold, or nothing. While grabbing, walking away from the faced side pulls; walking into shut ground without sliding for 18 steps pushes; a pause holds the pull (state 5 of 0x53D300).</summary>
+    public string Step(int facing, int? walking, bool stopped, bool paused = false)
     {
         if (Grabbing)
         {
             blocked = 0;
-            pulled = pulled > 0 ? (pulled - 1) % 0x12 + 2 : walking == (facing + 2) % 4 ? 2 : 0;
+            if (!paused) pulled = pulled > 0 ? (pulled - 1) % 0x12 + 2 : walking == (facing + 2) % 4 ? 2 : 0;
             return NumberedAnimations.Names[pulled > 0 ? 9 : 8];
         }
         blocked = walking is not null && stopped ? blocked + 1 : 0;

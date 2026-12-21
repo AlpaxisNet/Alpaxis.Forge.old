@@ -84,8 +84,8 @@ public sealed partial class ForgeEditor
 		for (var index = 0; index < PlayWeapons.Count; index++)
 		{
 			var (name, image) = PlayWeapons[index];
-			var icon = Assets.Image("images/" + image);
-			var cell = Math.Max(48, (icon?.Width ?? 32) + 16);
+			var icon = PlayWeaponIcon(name, image);
+			var cell = Math.Max(48, (icon?.Source.Dx ?? 32) + 16);
 			if (x + cell > window.Dx - 0x30)
 			{
 				x = left + 0x30;
@@ -94,8 +94,8 @@ public sealed partial class ForgeEditor
 			var box = RectI.From(window.Min.X + x, window.Min.Y + y, window.Min.X + x + cell, window.Min.Y + y + 56);
 			if (index == _playWeaponSel)
 				c.Fill(box, new Rgba(255, 212, 128));
-			if (icon is not null)
-				c.DrawImage(icon, RectI.From(box.Min.X + (cell - icon.Width) / 2, box.Min.Y + 5, box.Min.X + (cell - icon.Width) / 2 + icon.Width, box.Min.Y + 5 + icon.Height), true);
+			if (icon is var (picture, source))
+				c.DrawSubImage(picture, source, RectI.From(box.Min.X + (cell - source.Dx) / 2, box.Min.Y + 5, box.Min.X + (cell - source.Dx) / 2 + source.Dx, box.Min.Y + 5 + source.Dy), true);
 			c.TextFont(RectI.From(box.Min.X, box.Max.Y - 18, box.Max.X, box.Max.Y), name, 14, "Arial", index == _playWeaponSel ? new Rgba(255, 255, 255) : new Rgba(0, 0, 0), TextAlign.Center);
 			x += cell + 8;
 		}

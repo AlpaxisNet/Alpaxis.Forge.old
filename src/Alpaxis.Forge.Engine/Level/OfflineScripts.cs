@@ -20,6 +20,9 @@ public sealed class OfflineScripts
     /// <summary>The script an animation carries by its name, run for each object that shows it.</summary>
     public Func<string, string>? AnimationScript { get; set; }
 
+    /// <summary>The levels entered so far.</summary>
+    public IEnumerable<OnlineWorld> Worlds => _worlds.Values;
+
     public OfflineScripts(IReadOnlyList<NwLevel> levels, int rows, Func<string, string?>? read = null) => (_levels, _rows, _read) = (levels, rows, read ?? (_ => null));
 
     /// <summary>Keeps what stays with the player from another set of levels.</summary>
@@ -84,18 +87,51 @@ public sealed partial class OnlineWorld
         Tiles.AsSpan(0, Math.Min(Tiles.Length, level.Tiles.Length)).CopyTo(level.Tiles);
         level.Links.AddRange(Links);
         level.Signs.AddRange(Signs.Select(sign => new NwSign((int)sign.X, (int)sign.Y, sign.Text)));
-        foreach (OnlineNpc npc in Npcs.Values.Where(npc => !npc.Host.Hidden && !npc.Host.Npc.Destroyed))
-        {
-            (int X, int Y, int Width, int Height) part = npc.Host.Picture.Length > 0 ? npc.Host.Npc.Part : (npc.ClipX, npc.ClipY, npc.ClipWidth, npc.ClipHeight);
-            SnapshotObject shown = SnapshotObjects.From(new SnapshotSource(true, npc.Host.Picture.Length > 0 ? npc.Host.Picture : npc.Image, npc.X, npc.Y, npc.Host.Npc.IsCharacter ? npc.Script : null, part, npc.Host.Npc.Layer, npc.Host.Npc.NotBlocking, npc.Host.Zoom, npc.Host.EffectMode, (npc.Host.Shade.Red, npc.Host.Shade.Green, npc.Host.Shade.Blue, npc.Host.Solidity), Array.Empty<SnapshotObject>()), Alpaxis.Forge.Engine.Script.ScriptNumber.Text);
+        Func<double, string> number = Alpaxis.Forge.Engine.Script.ScriptNumber.Text;
+        SnapshotObject Character(OnlinePlayer player) => new("", player.X, player.Y, CharacterExport.Script(Look(player), SpecialWorld, number));
+        IEnumerable<SnapshotShot> shots = Shots.Where(shot => shot.Kind >= 0 && shot.Kind < ShotSprites.Count).Select(shot => new SnapshotShot(shot.X, shot.Y, ShotSprites[shot.Kind], shot.PictureShift / 32));
+        IEnumerable<SnapshotSource> objects = Here.Select(npc => new SnapshotSource(!npc.Host.Hidden && !npc.Host.Npc.Destroyed, npc.Host.Picture.Length > 0 ? npc.Host.Picture : npc.Image, npc.X, npc.Y, npc.Host.Npc.IsCharacter ? npc.Script : null, npc.Host.Picture.Length > 0 ? npc.Host.Npc.Part : (npc.ClipX, npc.ClipY, npc.ClipWidth, npc.ClipHeight), npc.Host.Npc.Layer, npc.Host.Npc.NotBlocking, npc.Host.Zoom, npc.Host.EffectMode, (npc.Host.Shade.Red, npc.Host.Shade.Green, npc.Host.Shade.Blue, npc.Host.Solidity), Shown(npc.Overlays, npc.OverlayPictures)));
+        IEnumerable<SnapshotObject> characters = Others.Values.Where(player => !player.Left && (player.Level.Length == 0 || player.Level == LevelName)).Select(Character);
+        foreach (SnapshotObject shown in SnapshotObjects.All(shots.ToList(), Bombs.Select(bomb => new SnapshotBomb(bomb.X, bomb.Y, bomb.Power)).ToList(), Character(Self), Weapons.SelectMany(weapon => Shown(weapon.Thing.Overlays, weapon.Thing.OverlayPictures)), characters, objects, number))
             level.Npcs.Add(new NwNpc(shown.Image.Length > 0 ? shown.Image : "-", shown.X, shown.Y, (shown.Script ?? "").Replace('\u00A7', '\n')));
-        }
-        foreach (DroppedBomb bomb in Bombs)
-        {
-            SnapshotObject shown = SnapshotObjects.Bomb(new SnapshotBomb(bomb.X, bomb.Y, bomb.Power));
-            level.Npcs.Add(new NwNpc(shown.Image, shown.X, shown.Y, shown.Script!.Replace('\u00A7', '\n')));
-        }
         return level;
+    }
+
+    /// <summary>The level's own objects as they look now, without the player, shots and bombs.</summary>
+    public List<NwNpc> ViewThings() => DrawnThings.Where(npc => !npc.Host.Hidden && !npc.Host.Npc.Destroyed).Select(npc =>
+    {
+        bool pictured = npc.Host.Picture.Length > 0;
+        SnapshotObject shown = SnapshotObjects.From(new SnapshotSource(true, pictured ? npc.Host.Picture : npc.Image, npc.X, npc.Y, npc.Host.Npc.IsCharacter ? npc.Script : null, pictured ? npc.Host.Npc.Part : (npc.ClipX, npc.ClipY, npc.ClipWidth, npc.ClipHeight), npc.Host.Npc.Layer, npc.Host.Npc.NotBlocking, npc.Host.Zoom, npc.Host.EffectMode, (npc.Host.Shade.Red, npc.Host.Shade.Green, npc.Host.Shade.Blue, npc.Host.Solidity), Array.Empty<SnapshotObject>()), Alpaxis.Forge.Engine.Script.ScriptNumber.Text);
+        return new NwNpc(shown.Image.Length > 0 ? shown.Image : "-", shown.X, shown.Y, (shown.Script ?? "").Replace('\u00A7', '\n'));
+    }).ToList();
+
+    /// <summary>The overlay pictures below layer ten as objects redrawing them (original 0x563880); colours all zero are unset.</summary>
+    private static List<SnapshotObject> Shown(List<LevelOverlay> overlays, Dictionary<LevelOverlay, string> pictures) => overlays.Where(overlay => overlay.Layer < 10).Select(overlay =>
+    {
+        bool unset = overlay.Red + overlay.Green + overlay.Blue + overlay.Alpha <= 0;
+        string image = pictures.GetValueOrDefault(overlay, "");
+        OverlayLook look = new() { X = overlay.X, Y = overlay.Y, Zoom = overlay.Strength > 0 ? overlay.Strength : 1, Layer = overlay.Layer, EffectMode = overlay.Mode, Image = image, PartLeft = overlay.ClipLeft, PartTop = overlay.ClipTop, PartWidth = overlay.ClipWidth, PartHeight = overlay.ClipHeight, Red = unset ? 1 : overlay.Red, Green = unset ? 1 : overlay.Green, Blue = unset ? 1 : overlay.Blue, Alpha = unset ? 1 : overlay.Alpha };
+        return new SnapshotObject(image, overlay.X, overlay.Y, OverlayScript.Write(look));
+    }).ToList();
+
+    /// <summary>A player's look as the snapshot writes it: eight colours (unset ones white), the animation with its parameters (original 0x50E6D4).</summary>
+    private static CharacterLook Look(OnlinePlayer player)
+    {
+        int[] colors = new int[8];
+        (player.Colors ?? Array.Empty<int>()).AsSpan(0, Math.Min(8, player.Colors?.Length ?? 0)).CopyTo(colors);
+        string[] gani = player.Gani.Split(',', 2);
+        return new(player.Head, colors, player.Nickname, player.Chat, player.Sword.Length > 0 ? player.Sword : null, player.SwordPower, player.Shield.Length > 0 ? player.Shield : null, player.ShieldPower, player.Horse.Length > 0 ? player.Horse : null, player.Body, player.Attributes, player.Direction, 0, gani[0].Length > 0 ? (gani[0], gani.Length > 1 ? gani[1] : "") : null, player.Alignment, player.HalfHearts / 2.0, player.X, player.Y);
+    }
+
+    /// <summary>The message a script character at the spot shows as its chat, empty while its value popup or timer shows (original 0x55DE34 to 0x55DE51).</summary>
+    public string ChatAt(double x, double y) => Npcs.Values.FirstOrDefault(npc => npc.Placed == (x, y))?.Host is { Figure: not null } host && host.Counter is not { Ticks: > 0 } && !host.ShowsTimer ? host.Message : "";
+
+    /// <summary>A level file object's script as one text: trailing spaces and line ends dropped, each line but the last right-trimmed and closed by a section mark (original 0x574318, 0x54FC40).</summary>
+    public static string ScriptText(string script)
+    {
+        string[] lines = script.TrimEnd(' ', '\n', '\r').Split('\n');
+        for (int at = 0; at < lines.Length - 1; at++) lines[at] = lines[at].TrimEnd('\r').TrimEnd(Enumerable.Range(0, 0x21).Select(code => (char)code).ToArray());
+        return string.Join('\u00A7', lines);
     }
 
     /// <summary>The character a script keeps on the object the level file put at the spot, and the way it faces.</summary>
@@ -155,6 +191,7 @@ public sealed partial class OnlineWorld
         {
             int id = Npcs.Count == 0 ? 1 : Npcs.Keys.Max() + 1;
             OnlineNpc npc = Npcs[id] = new() { Id = id, Placed = (double.NaN, double.NaN), Image = image == "-" ? "" : image, X = x, Y = y, Script = script.Replace("\r", "").Replace('\n', '\u00A7') };
+            npc.MarkZone();
             Compile(npc, true);
         }
     }
@@ -198,7 +235,7 @@ public sealed partial class OnlineWorld
         Signs.AddRange(level.Signs.Select(sign => new ServerSign(sign.X, sign.Y, sign.Text)));
         foreach ((NwNpc placed, int at) in level.Npcs.Select((npc, at) => (npc, at)))
         {
-            OnlineNpc npc = Npcs[at + 1] = new() { Id = at + 1, Placed = (placed.X, placed.Y), Image = placed.Image == "-" ? "" : placed.Image, X = placed.X, Y = placed.Y, Script = placed.Script.Replace("\r", "").Replace('\n', '\u00A7') };
+            OnlineNpc npc = Npcs[at + 1] = new() { Id = at + 1, Placed = (placed.X, placed.Y), Image = placed.Image == "-" ? "" : placed.Image, X = placed.X, Y = placed.Y, Script = ScriptText(placed.Script) };
             Compile(npc, true);
         }
     }

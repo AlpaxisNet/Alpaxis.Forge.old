@@ -506,7 +506,7 @@ public sealed class FileRequests
     private void Queue(string name, List<string> own, List<string> other, Action<string> send)
     {
         name = fileName(name);
-        if (name.Length == 0 || other.Contains(name) || arrived.Contains(name) || own.Contains(name)) return;
+        if (name.Length == 0 || other.Contains(name) || arrived.Contains(name) || own.Contains(name) || PictureSlots.ToInteger(name) is not null) return;
         own.Add(name);
         if (own.Count <= Window) send(name);
     }
@@ -630,9 +630,64 @@ public sealed class OnlineWeapon
     public OnlineNpc Thing { get; set; } = new();
 }
 
-/// <summary>A thing of the level the server told about: its picture and where it stands, in tiles.</summary>
-public sealed class OnlineNpc
+/// <summary>Something a player can be carried by: a player or a thing (+0x38, list +0x184).</summary>
+public interface ICarrier
 {
+    /// <summary>The place across.</summary>
+    double X { get; }
+
+    /// <summary>The place down.</summary>
+    double Y { get; }
+
+    /// <summary>The players it carries.</summary>
+    List<OnlinePlayer> Riders { get; }
+}
+
+/// <summary>A thing of the level the server told about: its picture and where it stands, in tiles.</summary>
+public sealed class OnlineNpc : ICarrier
+{
+    /// <summary>The level a server npc numbered 1000 or more was last put in (original 0x557FD0).</summary>
+    public string Level { get; set; } = "";
+
+    /// <summary>The players this thing carries (+0x184).</summary>
+    public List<OnlinePlayer> Riders { get; } = new();
+
+    /// <summary>The property lines last told to or taken from the server, compared to find what changed (+0x2BC, 0x55A750).</summary>
+    public IReadOnlyList<string>? Snapshot { get; set; }
+
+    /// <summary>The horse picture told by property 21, or null.</summary>
+    public string? Horse { get; set; }
+
+    /// <summary>What followed the animation name after its comma in property 12.</summary>
+    public string AnimationParameters { get; set; } = "";
+
+    /// <summary>The last property 13 value from the server, for its bits 8, 16 and 64.</summary>
+    public int ShowBits { get; set; }
+
+    /// <summary>The animation frame property 18 last carried above the direction.</summary>
+    public int HeldFrame { get; set; }
+
+    /// <summary>The last property 14 value from the server, for its bits 2, 4 and 8.</summary>
+    public int BlockBits { get; set; }
+
+    /// <summary>The parameter texts by number, told by properties 36 to 40 (1 to 5), 44 to 47 (6 to 9) and 53 to 73 (10 to 30).</summary>
+    public Dictionary<int, string> Parameters { get; } = new();
+
+    /// <summary>The thing as the property writer reads it (original 0x558B30); kinds the port does not keep stay at their defaults.</summary>
+    public ThingState State() => new()
+    {
+        Image = Image, X = X, Y = Y, Health = Host.HalfHearts / 2.0, Rupees = Host.Rupees, Arrows = Host.Darts, Bombs = Host.Bombs, Glove = Host.GlovePower, BombPower = Host.BombPower,
+        SwordPower = Host.SwordPower, ShieldPower = Host.ShieldPower, SwordImage = Sword.Length > 0 ? Sword : null, ShieldImage = Shield.Length > 0 ? Shield : null, Message = Host.Message,
+        Colors = Colors ?? new int[5], ReadableName = Nickname, HeadImage = Head.Length > 0 ? Head : null, Clip1 = ClipX, Clip2 = ClipY, Clip3 = ClipWidth, Clip4 = ClipHeight,
+        Direction = Host.Facing, AnimationHeld = HeldFrame > 0, AnimationFrame = HeldFrame, Property33 = Host.Alignment, Attribute = slot => slot is >= 0 and < 10 ? Host.Saves[slot] : 0, HurtX = Host.HurtWay.X, HurtY = Host.HurtWay.Y, Block1 = Host.Npc.NotBlocking, Block2 = (BlockBits & 2) != 0, Block4 = (BlockBits & 4) != 0, Block8 = (BlockBits & 8) != 0, VisibilityBit8 = (ShowBits & 8) != 0, VisibilityBit16 = (ShowBits & 16) != 0, VisibilityBit64 = (ShowBits & 64) != 0,
+        Shown = !Host.Hidden, Layer = Host.Npc.Layer, HorseImage = Horse, Parameter = slot => Parameters.GetValueOrDefault(slot, ""), HasAnimation = Animation.Length > 0, AnimationName = Animation, AnimationParameters = AnimationParameters, ShapeImage = Body.Length > 0 ? Body : null,
+        Packed3 = "" + (char)((Id >> 14) + 32) + (char)((Id >> 7 & 0x7F) + 32) + (char)((Id & 0x7F) + 32),
+    };
+
+    /// <summary>The big map column and row the server put the object in (properties 41 and 42, offsets 0x30 and 0x34), or null for the player's own.</summary>
+    public int? Column { get; set; }
+    public int? Row { get; set; }
+
     /// <summary>The pictures and texts the server shows for this character (packet 166), with what each shows.</summary>
     public List<LevelOverlay> Overlays { get; } = new();
     public Dictionary<LevelOverlay, string> OverlayPictures { get; } = new();
@@ -667,13 +722,24 @@ public sealed class OnlineNpc
     /// <summary>The script the server sent with the thing (property 1: a length of two characters, then the text with section signs for line breaks).</summary>
     public string Script { get; set; } = "";
 
+    /// <summary>Set once its script was exactly "sparringzone", which is then emptied (original +0x1FD, 0x55AF49 to 0x55AF84).</summary>
+    public bool SparringZone { get; set; }
+
+    /// <summary>Marks the object a sparring zone and empties its script when the script is exactly that text (original 0x55AF49 to 0x55AF84).</summary>
+    public void MarkZone() { if (Script is "sparringzone" or "//#CLIENTSIDE\u00A7sparringzone") (SparringZone, Script) = (true, ""); }
+
     /// <summary>The script engine of the thing, made when its script arrives.</summary>
     public NpcScriptHost Host { get; } = new();
 
     /// <summary>Where an offline level file put the thing.</summary>
     public (double X, double Y)? Placed { get; set; }
-    public double X { get; set; }
-    public double Y { get; set; }
+    /// <summary>Setting it moves the players carried along by their offsets (original 0x564BFC).</summary>
+    public double X { get => _x; set { _x = value; foreach (OnlinePlayer carried in Riders) carried.X = value + carried.CarryOffset.X; } }
+
+    /// <summary>The same for the vertical place (original 0x564CF4).</summary>
+    public double Y { get => _y; set { _y = value; foreach (OnlinePlayer carried in Riders) carried.Y = value + carried.CarryOffset.Y; } }
+
+    private double _x, _y;
     public int ClipX { get; set; }
     public int ClipY { get; set; }
     public int ClipWidth { get; set; }
@@ -681,8 +747,17 @@ public sealed class OnlineNpc
 }
 
 /// <summary>One player of the online level and what the server told about them.</summary>
-public sealed class OnlinePlayer
+public sealed class OnlinePlayer : ICarrier
 {
+    /// <summary>The number of the player or thing carrying this player, zero when none (property 42, 0x568046: a number of zero or less releases, a flag byte other than zero leaves it).</summary>
+    public int CarriedBy { get; set; }
+
+    /// <summary>The place against the carrier, taken when the carrier is attached (+0x18C, +0x194, 0x5667A6).</summary>
+    public (double X, double Y) CarryOffset { get; set; }
+
+    /// <summary>The number of the player's level icon, 1 to 1000 for one (property 14, two base-128 characters; +0x11C, drawn by 0x561944).</summary>
+    public int LevelIcon { get; set; }
+
     /// <summary>The picture of the horse the player rides, empty on foot (property 21).</summary>
     public string Horse { get; set; } = "";
     /// <summary>The numbers of the skin, coat, sleeve, shoe and belt colours, or nothing for the picture's own.</summary>
@@ -702,13 +777,15 @@ public sealed class OnlinePlayer
 
     /// <summary>The ticks the hearts value shows over the player after the hearts change to above zero (original 0x53E2A7).</summary>
     public int HeartTicks { get; set; }
+    /// <summary>The animation frame this player's character shows, as last drawn.</summary>
+    public int Step { get; set; }
 
     private int _lastHearts = -1;
 
     /// <summary>The rating and its deviation (property 36), and the ticks their change stays shown.</summary>
     public int Rating { get; set; } = 1500;
     public int Deviation { get; set; } = 350;
-    public int RatingTicks { get; set; }
+    public int RatingTicks { get; set; } = -1;
 
     /// <summary>Takes a rating report; a changed rating with a deviation below 350 is shown for sixty ticks (0x567EDE).</summary>
     public void Rate(int rating, int deviation)
@@ -726,7 +803,6 @@ public sealed class OnlinePlayer
             _lastHearts = HalfHearts;
         }
         if (HeartTicks > 0) HeartTicks--;
-        if (RatingTicks > 0) RatingTicks--;
     }
 
     public string Account { get; set; } = "";
@@ -743,6 +819,9 @@ public sealed class OnlinePlayer
     public List<string> Said { get; } = new();
     public int MaxHearts { get; set; }
     public int HalfHearts { get; set; }
+
+    /// <summary>Draws left for the health shown above the player, sixty after a changed positive health (+0x14C, 0x566E58).</summary>
+    public int HealthTicks { get; set; }
     public int Alignment { get; set; }
     public int MagicPoints { get; set; }
     public int Rupees { get; set; }
@@ -765,6 +844,9 @@ public sealed class OnlinePlayer
 
     /// <summary>The sprite carried over the head, or minus one (property 19).</summary>
     public int Carried { get; set; } = -1;
+
+    /// <summary>The frames left showing the mark of a chat line told to this player (+0x1B0).</summary>
+    public int HeardTicks { get; set; }
     public int ShieldPower { get; set; }
     public string Shield { get; set; } = "";
     public string Chat { get; set; } = "";
@@ -772,6 +854,9 @@ public sealed class OnlinePlayer
     /// <summary>The animation step to show and keep, or minus one to let the animation run (a projectile's figure).</summary>
     public int HeldFrame = -1;
     public int ChatTicks { get; set; }
+
+    /// <summary>Draws the chat text still stays at least, sixty when it is said (+0x134, 0x56734A).</summary>
+    public int ChatLeast { get; set; } = -1;
     public string Emoticon { get; set; } = "";
     public int EmoticonTicks { get; set; }
     /// <summary>Private messages from this player not yet read, each a comma text (packet 37, original 0x54A24D).</summary>
@@ -780,13 +865,55 @@ public sealed class OnlinePlayer
     public bool Ignored { get; set; }
     /// <summary>Whether the server was asked to mute this player.</summary>
     public bool Muted { get; set; }
+    /// <summary>Property 33 bit two (+0x12C): heard only from the middle cell of the nearby search.</summary>
+    public bool HomeCellOnly { get; set; }
+    /// <summary>Property 33 bit eight (+0x1AC): left out of the nearby search.</summary>
+    public bool Unheard { get; set; }
     /// <summary>The player list status chosen by this player (property 53).</summary>
     public int ListStatus { get; set; }
     public bool Left { get; set; }
     public string Level { get; set; } = "";
-    public double X { get; set; }
-    public double Y { get; set; }
+
+    /// <summary>Setting it keeps the offset against the carrier current and moves everything carried along (original 0x564BFC).</summary>
+    public double X
+    {
+        get => _x;
+        set
+        {
+            _x = value;
+            CarryOffset = (Carrier is { } carrier ? value - carrier.X : 0, CarryOffset.Y);
+            foreach (OnlinePlayer carried in Riders) carried.X = value + carried.CarryOffset.X;
+        }
+    }
+
+    /// <summary>The same for the vertical place (original 0x564CF4).</summary>
+    public double Y
+    {
+        get => _y;
+        set
+        {
+            _y = value;
+            CarryOffset = (CarryOffset.X, Carrier is { } carrier ? value - carrier.Y : 0);
+            foreach (OnlinePlayer carried in Riders) carried.Y = value + carried.CarryOffset.Y;
+        }
+    }
+
+    private double _x, _y;
+
+    /// <summary>Where the player is drawn: the carrier's place plus the offset rounded to sixteenths, else its own place (+0x19C, 0x564C27, 0x564C68).</summary>
+    public (double X, double Y) Drawn => Carrier is { } carrier ? (carrier.X + Alpaxis.Forge.Engine.Script.ScriptMath.Round(CarryOffset.X * 16) / 16.0, carrier.Y + Alpaxis.Forge.Engine.Script.ScriptMath.Round(CarryOffset.Y * 16) / 16.0) : (X, Y);
+
+    /// <summary>The player carrying this one (+0x38).</summary>
+    public ICarrier? Carrier { get; set; }
+
+    /// <summary>The carrier number kept when no carrier was found, for a thing that arrives later; -1 when none (+0x188).</summary>
+    public int RememberedCarrier { get; set; } = -1;
+
+    /// <summary>The players this one carries (+0x184).</summary>
+    public List<OnlinePlayer> Riders { get; } = new();
     public int Direction { get; set; } = 2;
+    /// <summary>The height a script gave the player (playerz, kept between -50 and 170), or nothing for the ground's.</summary>
+    public double? KeptHeight { get; set; }
 }
 
 /// <summary>What the server's packets built up: the level and its board, the players on it and the chat said.</summary>
@@ -813,6 +940,65 @@ public sealed partial class OnlineWorld
     public string LevelName { get; private set; } = "";
     public ushort[] Tiles { get; } = new ushort[Board.Size * Board.Size];
     public bool HasBoard { get; private set; }
+
+    /// <summary>The tiles of every level received, by name, as the original keeps each level it is sent (0x56B8B8 at 0x5493ED).</summary>
+    public Dictionary<string, ushort[]> Boards { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    private string? _receiving;
+
+    private readonly Dictionary<string, List<byte[]>> _heldItems = new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly Dictionary<string, List<byte[]>> _heldBaddies = new(StringComparer.OrdinalIgnoreCase);
+
+    private bool _refreshing;
+
+    /// <summary>The five character time the server gave each level (packet 39, kept at +0x0C by 0x57AB64).</summary>
+    public Dictionary<string, string> LevelTimes { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly Dictionary<string, List<NwLink>> _heldLinks = new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly Dictionary<string, List<ServerSign>> _heldSigns = new(StringComparer.OrdinalIgnoreCase);
+
+    private static List<T> Kept<T>(Dictionary<string, List<T>> held, string level) => held.TryGetValue(level, out List<T>? found) ? found : held[level] = new();
+
+    /// <summary>Asks for each level of the 3x3 cells around the player that is not held (0x52D96C).</summary>
+    private void AskAround()
+    {
+        if (OnBigMap && MapWidth > 0)
+            for (int down = -1; down <= 1; down++)
+                for (int across = -1; across <= 1; across++)
+                    if (Self.GridX + across is >= 0 and var column && column < MapWidth && Self.GridY + down is >= 0 and var row && row * MapWidth + column < MapNames.Length && MapNames[row * MapWidth + column] is { Length: > 0 } beside && !Boards.ContainsKey(beside) && _askedLevels.Add(beside))
+                        RequestLevel(35, "     " + beside);
+    }
+
+    /// <summary>Moves into a level of the held big map without asking the server, as the warp request sends nothing for a level the map lists (0x5465A7 to 0x5465C6); a board not yet held is taken when it comes, as the neighbours are asked for ahead (0x52DA24).</summary>
+    public bool Cross(string level)
+    {
+        if (!OnBigMap || OnMap(level) < 0) return false;
+        if (!Boards.TryGetValue(level, out ushort[]? tiles)) { (_crossing, LevelName, Self.Level) = (level, level, level); AskAround(); return true; }
+        _crossing = null;
+        tiles.CopyTo(Tiles, 0);
+        (LevelName, Self.Level, HasBoard, _receiving) = (level, level, true, null);
+        Links.Clear();
+        Links.AddRange(Kept(_heldLinks, level));
+        Signs.Clear();
+        Signs.AddRange(Kept(_heldSigns, level));
+        Baddies.Clear();
+        foreach (byte[] baddy in Kept(_heldBaddies, level)) if (baddy.Length >= 1) Baddy(baddy[0] - 32, Text(baddy)[1..]);
+        _heldBaddies.Remove(level);
+        Items.Clear();
+        foreach (byte[] item in Kept(_heldItems, level)) Line(item, 0, item.Length);
+        _heldItems.Remove(level);
+        AskAround();
+        return true;
+    }
+
+    private string? _crossing;
+
+    private readonly HashSet<string> _askedLevels = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Sends a request to the server: code 35 asks for a level around the player with its five character time, spaces when none is held (0x52D96C, 0x5462AC).</summary>
+    public Action<int, string> RequestLevel { get; set; } = (_, _) => { };
     public OnlinePlayer Self { get; } = new();
     public Dictionary<int, OnlinePlayer> Others { get; } = new();
     public Dictionary<int, OnlineNpc> Npcs { get; } = new();
@@ -844,20 +1030,20 @@ public sealed partial class OnlineWorld
     /// <summary>takeplayerhorse: the ridden horse is gone (original 0x4F0670).</summary>
     public int MountedBushes { get; private set; }
 
-    /// <summary>Counts a bush the ridden horse has eaten, up to six (original 0x53D4D1).</summary>
-    public void Fed() => MountedBushes = Math.Min(6, MountedBushes + 1);
+    /// <summary>Counts a bush the ridden horse has eaten, the horse's setter keeping it to five (original 0x53D4D1, 0x576D2C).</summary>
+    public void Fed() => MountedBushes = Math.Min(5, MountedBushes + 1);
 
     /// <summary>The bushes each lying horse carries, by its place.</summary>
     public Dictionary<(double X, double Y), int> HorseBushes { get; } = new();
     private readonly Dictionary<(double X, double Y), (int Bombs, int Power)> _horseLoads = new();
 
     /// <summary>The run-up of a ride, up to 45 while moving and falling by nine while standing (original +0x35C).</summary>
-    public int Run { get; private set; }
+    public int Run { get; private set; } = -1;
 
     /// <summary>Tells the server the object the player is attached to, or none: property 42 as a kind and a three character number (original 0x541B48).</summary>
     public void ReportAttach(int? id) => Rearmed.Enqueue((42, id is { } at ? new string(new[] { (char)Base, (char)(Base + (at >> 14)), (char)(Base + (at >> 7 & 0x7F)), (char)(Base + (at & 0x7F)) }) : "    "));
 
-    public void StepRun(bool moving) => Run = Mounted is null ? 0 : moving ? Math.Min(Run + 1, 0x2D) : Math.Max(Run - (_waterHorse ? 2 : 9), 0);
+    public void StepRun(bool moving) => Run = moving ? Run is >= 0 and < 0x2D ? Run + 1 : Run : Run > 0 ? Math.Max(Run - (_waterHorse ? 2 : 9), 0) : Run;
     private bool _waterHorse;
 
     /// <summary>Whether the ridden horse is one that stood in water, which moves only on water (original 0x535B27).</summary>
@@ -886,7 +1072,7 @@ public sealed partial class OnlineWorld
         (MountedBushes, Run) = (HorseBushes.Remove((x, y), out int carried) ? carried : 0, 0);
         _waterHorse = InWater(x + 1.5, y + 2.0);
         (HorseBombs, HorsePower) = _horseLoads.Remove((x, y), out (int Bombs, int Power) load) ? load : (0, 0);
-        FlagReports.Enqueue((17, $"{(char)(Base + (int)(x * 2))}{(char)(Base + (int)(y * 2))}"));
+        FlagReports.Enqueue((17, $"{(char)(Base + (int)Math.Round(x * 2))}{(char)(Base + (int)Math.Round(y * 2))}"));
         Rearmed.Enqueue((21, $"{(char)(Base + Mounted.Length)}{Mounted}"));
     }
 
@@ -899,7 +1085,7 @@ public sealed partial class OnlineWorld
         foreach ((double across, double down) in new[] { (1.0, 1.5), (1.0, 2.5), (2.0, 1.5), (2.0, 2.5) })
             if (shut(x + across, y + down)) return false;
         Horses.Add((Self.X, Self.Y, facing & 3, Mounted));
-        FlagReports.Enqueue((16, $"{(char)(Base + (int)(Self.X * 2))}{(char)(Base + (int)(Self.Y * 2))}{(char)(Base + (facing & 3) + MountedBushes * 4)}{Mounted}"));
+        FlagReports.Enqueue((16, $"{(char)(Base + (int)Math.Round(Self.X * 2))}{(char)(Base + (int)Math.Round(Self.Y * 2))}{(char)(Base + (facing & 3) + MountedBushes * 4)}{WireValues.FileName(Mounted)}"));
         HorseBushes[(Self.X, Self.Y)] = MountedBushes;
         if (HorseBombs > 0) _horseLoads[(Self.X, Self.Y)] = (HorseBombs, HorsePower);
         (HorseBombs, HorsePower, _breath) = (0, 0, -1);
@@ -919,7 +1105,46 @@ public sealed partial class OnlineWorld
     public int? CloseOrder { get; private set; }
 
     /// <summary>Keeps the picture of the two files a map is named by; the other, a text, lists its levels.</summary>
-    public void SetMap(string first, string second) => MapPicture = first.Trim().EndsWith(".txt", StringComparison.OrdinalIgnoreCase) ? second.Trim() : first.Trim();
+    /// <summary>The picture setminimap put in the lower left corner of a big map.</summary>
+    public string MiniMap { get; private set; } = "";
+    private void SetMiniMap(string first, string second) => MiniMap = first.Trim().EndsWith(".txt", StringComparison.OrdinalIgnoreCase) ? second.Trim() : first.Trim();
+    public void SetMap(string first, string second) => (MapPicture, MapText) = first.Trim().EndsWith(".txt", StringComparison.OrdinalIgnoreCase) ? (second.Trim(), first.Trim()) : (first.Trim(), second.Trim());
+
+    /// <summary>Takes over the map names of the world left behind, which the original keeps across a server move (0x592414, 0x59241C).</summary>
+    public void KeepMaps(OnlineWorld left) => (MapPicture, MapText, MiniMap) = (left.MapPicture, left.MapText, left.MiniMap);
+
+    /// <summary>Until a map is named, the held bigmap.txt is used with map.png, and a held minimap.txt brings map2.png (the names at 0x592414 and 0x59241C).</summary>
+    public void DefaultMaps(Func<string, bool> held)
+    {
+        if (MapText.Length == 0 && MapPicture.Length == 0 && held("bigmap.txt")) SetMap("map.png", "bigmap.txt");
+        if (MiniMap.Length == 0 && held("minimap.txt")) MiniMap = "map2.png";
+    }
+
+    /// <summary>The text listing the levels of the named map, one row to a line.</summary>
+    public string MapText { get; private set; } = "";
+
+    /// <summary>The player's place in tiles on a map listed as text, with the map's size in levels, when it lists the player's level.</summary>
+    public (double X, double Y, int Across, int Down)? PlaceOnList(IEnumerable<string> lines)
+    {
+        _listed = lines.Select(line => line.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(name => name.Trim().Trim('"')).ToArray()).Where(row => row.Length > 0).ToArray();
+        return Listed(Self);
+    }
+
+    private string[][] _listed = Array.Empty<string[]>();
+
+    private (double X, double Y, int Across, int Down)? Listed(OnlinePlayer player)
+    {
+        for (int row = 0; row < _listed.Length; row++)
+            if (Array.FindIndex(_listed[row], name => name.Equals(player.Level, StringComparison.OrdinalIgnoreCase)) is var column and >= 0) return (column * 64 + player.X, row * 64 + player.Y, _listed.Max(cells => cells.Length), _listed.Length);
+        return null;
+    }
+
+    /// <summary>Where a player stands on the map picture, as parts of its width and height, when the map places their level.</summary>
+    public (double X, double Y)? MapFraction(OnlinePlayer player)
+    {
+        if (OnBigMap) return MapWidth > 0 ? ((player.GridX * 64 + player.X) / (MapWidth * 64.0), (player.GridY * 64 + player.Y) / (Math.Max(1, MapNames.Length / MapWidth) * 64.0)) : null;
+        return Listed(player) is { } place ? (place.X / (place.Across * 64.0), place.Y / (place.Down * 64.0)) : null;
+    }
 
     /// <summary>The weapon first chosen when one was added, which scripts read as selectedsword (+0x374).</summary>
     public int SelectedSword { get; private set; } = -1;
@@ -932,8 +1157,53 @@ public sealed partial class OnlineWorld
     public bool Marked { get; set; }
     public string? Disconnected { get; private set; }
 
+    /// <summary>The address the disconnect window offers instead of reconnecting (packet 169, kept at +0x3EC68 and passed to 0x4BADF8).</summary>
+    public string UpdateAddress { get; private set; } = "";
+
+    /// <summary>The player's slot 16, set by packet 168 (0x54B2F1 through 0x5284EC); only copied with the player afterwards (0x53CEB2).</summary>
+    public bool ServerAnnounced { get; private set; }
+
+    /// <summary>The guarded flag packet 44 sets for the session (0x54A896, 0x545E84; cleared only at start, 0x5456C9), read through 0x545E40.</summary>
+    public bool ServerMode { get; private set; }
+
+    private string _mapTarget = "";
+    private string _namedLevel = "";
+
+    private int _thingTicks;
+    private readonly OverlayReport _pictureReport = new();
+
+    /// <summary>What to tell the server about the pictures the weapons show, the chosen weapon's first.</summary>
+    public string PictureReport() => _pictureReport.Write((SelectedWeapon >= 0 && SelectedWeapon < Weapons.Count ? Weapons.Skip(SelectedWeapon).Take(1).Concat(Weapons) : Weapons).Select(weapon => weapon.Thing.Host));
+
+    /// <summary>Every other player tick with a level, tells the server what changed about each thing unless the packet 44 flag holds it back (original 0x541CD4 to 0x541D2D, 0x55A7F8).</summary>
+    public void SyncThings()
+    {
+        if (LevelName.Length == 0 || _thingTicks++ % 2 != 0 || ServerMode) return;
+        foreach (OnlineNpc npc in Npcs.Values)
+        {
+            ThingState state = npc.State();
+            npc.Snapshot = ThingChangeSync.Run(npc.Id, false, npc.Snapshot, ThingPropertyWriter.Lines(state), () => state.Packed3, true, text => RequestLevel(3, text));
+        }
+    }
+
     /// <summary>Raised with the name and the bytes of a file the server sent.</summary>
-    public event Action<string, byte[]>? FileReceived;
+    public event Action<string, byte[], int>? FileReceived;
+
+    private FileRequests? _fileRequests;
+
+    private FileRequests Requests => _fileRequests ??= new FileRequests(WireValues.FileName, name => RequestLevel(23, name), name => RequestLevel(34, WireValues.Text((uint)FileStamps.Get(Path.Combine(FileFolder, name))) + name));
+
+    /// <summary>The folder of held files, whose times are sent before a name when a newer copy is asked for (original 0x547CC4, 0x504954, 0x56B518).</summary>
+    public string FileFolder { get; set; } = "";
+
+    /// <summary>Queues a request for a missing file (original 0x545F58).</summary>
+    public void AskFile(string name) => Requests.Want(name);
+
+    /// <summary>A requested file arrived, was current or is missing (original 0x54617C).</summary>
+    public void FileDone(string name) => Requests.Arrived(name);
+
+    /// <summary>Asks the server for a newer copy of a held file (code 34, original 0x546078).</summary>
+    public void RenewFile(string name) => Requests.Update(name);
 
     /// <summary>Raised after anything changed.</summary>
     public event Action? Changed;
@@ -989,6 +1259,14 @@ public sealed partial class OnlineWorld
 
     /// <summary>A text the server wants shown in the sign box, until it is (packet 153, original 0x54B04F).</summary>
     public string? ServerSign { get; set; }
+
+    /// <summary>A text with the player's message codes replaced, as a gani actor's chat is (original 0x55D7D0 called at 0x5711B5).</summary>
+    public string PlayerCodes(string text)
+    {
+        OnlineNpc reader = new();
+        Compile(reader, bindOnly: true);
+        return reader.Host.Replaced(text);
+    }
 
     /// <summary>A sign's text as it opens: message codes replaced, then "#b" broken into lines (original 0x52C0A0).</summary>
     public string SignWords(string text)
@@ -1051,26 +1329,40 @@ public sealed partial class OnlineWorld
         if (to <= from) return;
         int code = packet[from] - Base;
         byte[] body = packet[(from + 1)..to];
+        if (code is 1 or 2 or 4 or 39 && _namedLevel.Length == 0) return;
+        if (_receiving is { } filled && code is 1 or 5)
+        {
+            if (code == 1 && NwLevelReader.Read(new StringReader("GLEVNW01\nLINK " + Text(body) + "\n")) is { } held) Kept(_heldLinks, filled).AddRange(held.Links);
+            if (code == 5 && LevelPackets.Sign(Text(body), SignText.Decode) is { } heldSign) Kept(_heldSigns, filled).Add(heldSign);
+            return;
+        }
+        if (_receiving is { } changed && code == 0 && Boards.TryGetValue(changed, out ushort[]? changedTiles)) BoardUpdates.Apply(changedTiles, Encoding.Latin1.GetString(body));
+        if (_receiving is { } itemLevel && code is 22 or 23) { Kept(_heldItems, itemLevel).Add(packet[from..to]); return; }
+        if (_receiving is { } baddyLevel && code == 2) { Kept(_heldBaddies, baddyLevel).Add(body); return; }
+        if (_receiving is not null && code == 0) return;
+        if (code is 11 or 12 or 17 or 18 or 19 or 20 or 21 or 22 or 23 or 27 or 32 or 36 or 38 or 40 or 46 or 48 or 175 && !LevelName.Equals(_namedLevel, StringComparison.OrdinalIgnoreCase)) return;
         switch (code)
         {
             case 3: Thing(body); break;
-            case 33: Reach(3); Weapon(body); break;
+            case 39: if (Text(body).Length == 5 && (_receiving ?? LevelName) is { Length: > 0 } timed) LevelTimes[timed] = Text(body); break;
+            case 33: Reach(3); if (!Ghost) Weapon(body); break;
             case 34: Weapons.RemoveAll(weapon => weapon.Name == Text(body)); SelectWeapon(Weapons.Count - 1); break;
-            case 1: if (NwLevelReader.Read(new StringReader("GLEVNW01\nLINK " + Text(body) + "\n")) is { } linked) Links.AddRange(linked.Links); break;
-            case 5: if (LevelPackets.Sign(Text(body), SignText.Decode) is { } sign) Signs.Add(sign); break;
-            case 6: LevelName = Text(body); HasBoard = false; Focus = null; NoKilling = false; Others.Clear(); Npcs.Clear(); Links.Clear(); Signs.Clear(); Items.Clear(); Horses.Clear(); Shots.Clear(); OpenChests.Clear(); Bombs.Clear(); Flames.Clear(); Baddies.Clear(); break;
+            case 1: if (NwLevelReader.Read(new StringReader("GLEVNW01\nLINK " + Text(body) + "\n")) is { } linked) { Links.AddRange(linked.Links); Kept(_heldLinks, LevelName).AddRange(linked.Links); } break;
+            case 5: if (LevelPackets.Sign(Text(body), SignText.Decode) is { } sign) { Signs.Add(sign); Kept(_heldSigns, LevelName).Add(sign); } break;
+            case 6: _receiving = null; if (Text(body).EndsWith(".gmap", StringComparison.OrdinalIgnoreCase) && Text(body).Equals(LevelName, StringComparison.OrdinalIgnoreCase)) break; _namedLevel = Text(body); if (!ServerMode) _mapTarget = Text(body); if (_askedLevels.Contains(Text(body)) && !Text(body).Equals(LevelName, StringComparison.OrdinalIgnoreCase) && !Text(body).Equals(_warping?.Level, StringComparison.OrdinalIgnoreCase) && _mapArrival is null) { _receiving = Text(body); break; } if (_mapArrival is { } entering) { _mapArrival = null; entering(); } if (_warping is { } coming && coming.Level.Equals(Text(body), StringComparison.OrdinalIgnoreCase)) Arrive(); _snapshotDue |= LevelName.Length == 0 || OnMap(Text(body)) * OnMap(LevelName) < 0; LevelName = Text(body); HasBoard = false; Focus = null; NoKilling = false; Others.Clear(); Npcs.Clear(); Links.Clear(); Signs.Clear(); Items.Clear(); Horses.Clear(); Shots.Clear(); OpenChests.Clear(); Bombs.Clear(); Flames.Clear(); Baddies.Clear(); _refreshing = false; if (Boards.TryGetValue(LevelName, out ushort[]? heldTiles)) { heldTiles.CopyTo(Tiles, 0); (HasBoard, _refreshing) = (true, true); Links.AddRange(Kept(_heldLinks, LevelName)); Signs.AddRange(Kept(_heldSigns, LevelName)); } break;
             case 100: rawLength = Number(body, 3); break;
             case 101:
                 Fill(body);
                 foreach (OnlineWeapon control in Weapons.Where(weapon => weapon.Name == "Control-NPC").ToList()) control.Thing.Host.Raise("playerenters");
                 break;
             case 102: Received(body); break;
+            case 30: case 45: FileDone(Text(body)); break;
             case 68: (_largeName, _large) = (Text(body), new MemoryStream()); break;
             case 69:
-                if (Text(body) == _largeName) { FileReceived?.Invoke(_largeName, _large.ToArray()); (_largeName, _large) = ("", new MemoryStream()); }
+                if (Text(body) == _largeName) { FileDone(_largeName); FileReceived?.Invoke(_largeName, _large.ToArray(), _largeStamp); (_largeName, _large) = ("", new MemoryStream()); }
                 break;
             case 175: if (HasBoard && body.Length >= 2) Shot(body); break;
-            case 9: Reach(1); Properties(Self, body); break;
+            case 9: Reach(1); Properties(Self, body, Carrier, SpecialWorld); break;
             case 28: case 43: Reach(code == 28 ? 2 : 3); if (code == 28) ServerFlag(Text(body), true); else if (body.Length > 0) GiveBuiltIn(body[0] - 32); break;
             case 31: ServerFlag(Text(body), false); break;
             case 35: if (body.Length > 0) Alerts.Enqueue(Alpaxis.Forge.Engine.Script.LineMarks.ToLines(Text(body))); break;
@@ -1081,32 +1373,37 @@ public sealed partial class OnlineWorld
                 try { Acted(Encoding.Latin1.GetString(body, 2, body.Length - 2)); }
                 finally { _actor = -1; }
                 break;
+            case 185: if (MapWidth > 0) HeightPacket.Handle(Encoding.Latin1.GetString(body), MapHeights && _mapTarget.EndsWith(".gmap", StringComparison.OrdinalIgnoreCase), MapWidth, MapNames.Length / MapWidth, cell => MapNames[cell] is { Length: > 0 } named ? named : null, (named, x, y) => x is >= 0 and < 9 && y is >= 0 and < 9 && LevelHeights.TryGetValue(named, out double[]? held) ? held[y * 9 + x] : 0, (named, x, y, value) => { if (x is >= 0 and < 9 && y is >= 0 and < 9) (LevelHeights.TryGetValue(named, out double[]? held) ? held : LevelHeights[named] = new double[81])[y * 9 + x] = value; }, (_, _, _, _, _) => HeightsChanged = true); break;
+            case 186: if (MapWidth > 0) BoardRectanglePacket.HandleCell(Encoding.Latin1.GetString(body), MapWidth, MapNames.Length / MapWidth, cell => MapNames[cell] is { Length: > 0 } named && Boards.ContainsKey(named) ? named : null, (named, left, top, rows) => { if (named.Equals(LevelName, StringComparison.OrdinalIgnoreCase)) { Patch(left, top, rows); Tiles.CopyTo(Boards[named], 0); } else Patch(Boards[named], left, top, rows); }); break;
             case 7: BoardRectanglePacket.Handle(Encoding.Latin1.GetString(body), HasBoard, Patch); break;
             case 8: Other(body); break;
-            case 14: Leading = false; Warp(body); break;
+            case 14: Leading = false; _namedLevel = ""; if (!ServerMode) _mapTarget = ""; Warp(body); break;
             case 13: if (!IgnoreToalls()) Say(body); break;
             case 40: HurtByPlayer(body); break;
             case 16: Disconnected = Text(body); break;
+            case 44: ServerMode = true; break;
+            case 168: ServerAnnounced = true; break;
+            case 169: UpdateAddress = Text(body); break;
             case 17:
                 if (SpecialWorld || body.Length < 3) break;
                 (double X, double Y) place = ((body[0] - Base) / 2.0, (body[1] - Base) / 2.0);
                 int look = body[2] - Base;
                 string coat = Text(body[3..]);
                 Horses.RemoveAll(horse => (horse.X, horse.Y) == place);
-                HorseBushes[place] = Math.Clamp(look >> 2, 0, 6);
-                Horses.Add((place.X, place.Y, look & 3, coat.Length > 0 && Path.GetExtension(coat).Length == 0 ? coat + ".gif" : coat));
+                HorseBushes[place] = Math.Clamp(look >> 2, 0, 5);
+                Horses.Add((place.X, place.Y, look & 3, coat.Length > 0 && WireValues.NameWithoutExtension(coat) == coat ? coat + ".gif" : coat));
                 break;
             case 18:
                 if (!SpecialWorld && body.Length >= 2) Horses.RemoveAll(horse => (horse.X, horse.Y) == ((body[0] - Base) / 2.0, (body[1] - Base) / 2.0));
                 break;
-            case 184: if (Path.GetExtension(Text(body)).Equals(".png", StringComparison.OrdinalIgnoreCase)) Snapshot = Path.GetFileName(Text(body).Replace((char)92, '/')); break;
+            case 184: if (Path.GetExtension(Text(body)) == ".png") Snapshot = WireValues.FileName(Text(body)); break;
             case 15: LoadFailed = 40; break;
             case 154: if (!SpecialWorld) Frozen = 600; break;
             case 155: if (!SpecialWorld) Frozen = 0; break;
             case 176: case 177: SpecialWorld = true; break;
             case 24: MoveNpc(body); break;
             case 150: DeleteNpc(body); break;
-            case 156: if (Text(body).EndsWith(".gmap", StringComparison.Ordinal)) BigMap = Text(body); break;
+            case 156: _mapTarget = Text(body); if (Text(body).EndsWith(".gmap", StringComparison.Ordinal)) BigMap = Text(body); break;
             case 151: foreach (int id in Npcs.Keys.Where(key => key is >= 1 and < 1000).ToList()) Npcs.Remove(id); break;
             case 153: (ServerSign, Run) = (SignWords(Text(body)), 0); break;
             case 178:
@@ -1124,6 +1421,7 @@ public sealed partial class OnlineWorld
             case 32: if (body.Length >= 2 && Others.TryGetValue(Number(body, 2), out OnlinePlayer? shower)) OverlayMessage.Apply(Text(body[2..]), 0, 0, shower, shower.Overlays, 0, (overlay, name) => shower.OverlayPictures[overlay] = name, _ => { }); break;
             case 166: if (body.Length >= 3 && Npcs.TryGetValue(Number(body, 3), out OnlineNpc? presenter)) OverlayMessage.Apply(Text(body[3..]), 0, 0, presenter, presenter.Overlays, 0, (overlay, name) => presenter.OverlayPictures[overlay] = name, _ => { }); break;
             case 171: if (Text(body).Split(',') is { Length: >= 2 } named) SetMap(named[0], named[1]); break;
+            case 172: if (Text(body).Split(',') is { Length: >= 2 } corner) SetMiniMap(corner[0], corner[1]); break;
             case 25: if (body.Length >= 1 && body[0] - Base is >= 0 and <= 1) CloseOrder = body[0] - Base; break;
             case 181: if (body.Length >= 3 && Others.TryGetValue(Number(body, 2), out OnlinePlayer? veiled)) veiled.Unlisted = body[2] > Base; break;
             case 49:
@@ -1132,8 +1430,12 @@ public sealed partial class OnlineWorld
                 if (!Text(body[5..]).EndsWith(".gmap", StringComparison.OrdinalIgnoreCase)) Warp(new[] { body[0], body[1] }.Concat(body[5..]).ToArray());
                 else
                 {
-                    (Self.X, Self.Y, Self.GridX, Self.GridY) = ((body[0] - Base) / 2.0, (body[1] - Base) / 2.0, Math.Max(0, body[3] - Base), Math.Max(0, body[4] - Base));
-                    BigMap = Text(body[5..]);
+                    (double x, double y, int column, int row, string map) = ((body[0] - Base) / 2.0, (body[1] - Base) / 2.0, Math.Max(0, body[3] - Base), Math.Max(0, body[4] - Base), Text(body[5..]));
+                    _namedLevel = "";
+                    if (!ServerMode) _mapTarget = "";
+                    Respawn = (WireValues.FileName(map), x, y, Respawn?.Facing ?? Self.Direction);
+                    _mapArrival = () => { ((Self.X, Self.Y, Self.GridX, Self.GridY), BigMap) = ((x, y, column, row), map); _namedLevel = map; if (!ServerMode) _mapTarget = map; };
+                    if (map.Equals(BigMap, StringComparison.OrdinalIgnoreCase) && (column, row) == (Self.GridX, Self.GridY)) { _mapArrival(); _mapArrival = null; }
                 }
                 break;
             case 165: Stepped(body); break;
@@ -1153,16 +1455,16 @@ public sealed partial class OnlineWorld
                 break;
             case 174: Marked = body.Length > 0 && body[0] - 32 > 0; break;
             case 179: RpgLog.Add(Text(body)); break;
-            case 21: if (body.Length >= 2 && Others.TryGetValue(Number(body, 2), out OnlinePlayer? thrower) && thrower.Carried >= 0) Thrown.Enqueue(thrower); break;
+            case 21: if (body.Length >= 2 && Others.TryGetValue(Number(body, 2), out OnlinePlayer? thrower) && thrower.Carried >= 0) Thrown.Enqueue((thrower, 0, 0)); break;
             case 4: if (body.Length >= 3 && body[0] > 32) OpenChests.Add((body[1] - 32, body[2] - 32)); break;
             case 11: if (body.Length >= 6) BombDrop.Make((body[2] - 32) / 2.0, (body[3] - 32) / 2.0, body[4] - 32 & 7, body[5] - 32, false, InWater, (_, _) => Splashes++, (_, _, _) => BombSounds++, Bombs.Add, false, (_, _) => { }); break;
-            case 19: if (body.Length >= 7) OtherShot(body[2..]); break;
-            case 10: Leading = true; break;
+            case 19: if (body.Length >= 7) OtherShot(body[2..], Number(body, 2)); break;
+            case 10: Leading |= LevelName.Equals(_namedLevel, StringComparison.OrdinalIgnoreCase); break;
             case 38: if (body.Length >= 2) (_slideX, _slideY) = ((body[0] - 32) / 16.0 - 4, (body[1] - 32) / 16.0 - 4); break;
             case 20: if (body.Length >= 3 && Others.TryGetValue(Number(body, 2), out OnlinePlayer? firer) && (firer.Level.Length == 0 || firer.Level == LevelName)) Beam(firer, (body[2] - 32) / 8); break;
             case 27: if (body.Length >= 4 && Leading) OtherHit(body[0] - 32, body[3] - 32, (body[1] - 96) / 16.0, (body[2] - 96) / 16.0); break;
             case 12: if (body.Length >= 2) { double left = (body[0] - 32) / 2.0, top = (body[1] - 32) / 2.0; Bombs.RemoveAll(bomb => bomb.X == left && bomb.Y == top); } break;
-            case 36: if (body.Length >= 6) ExplosionPacket.Handle(Text(body)[2..], null, true, _ => { }, (file, _, _) => Detonations.Enqueue(file), (radius, power, left, top, _) => Explode(radius, left, top, power)); break;
+            case 36: if (body.Length >= 6) ExplosionPacket.Handle(Text(body)[2..], null, true, _ => { }, (file, _, _) => Detonations.Enqueue(file), (radius, power, left, top, _) => Explode(radius, left, top, power, Number(body, 2))); break;
             case 2: if (body.Length >= 1) Baddy(body[0] - 32, Text(body)[1..]); break;
             case 22: LaidItemPacket.Handle(Text(body), false, true, (item, x, y) => { Items.Add(new DroppedItem { Kind = DroppedItems.EffectOfKind[item], Timer = 0xA4, X = x, Y = y }); return null; }, (_, _, _) => ItemSounds++, (_, _) => { }); break;
             case 46: HurtFromServer(body); break;
@@ -1175,8 +1477,30 @@ public sealed partial class OnlineWorld
     private void Fill(byte[] body)
     {
         if (body.Length < Tiles.Length * 2) return;
+        if (_receiving is { } answered)
+        {
+            ushort[] tiles = new ushort[Tiles.Length];
+            for (int at = 0; at < tiles.Length; at++) tiles[at] = (ushort)(body[at * 2] | body[at * 2 + 1] << 8);
+            Boards[answered] = tiles;
+            Kept(_heldLinks, answered).Clear();
+            Kept(_heldSigns, answered).Clear();
+            Kept(_heldBaddies, answered).Clear();
+            Kept(_heldItems, answered).Clear();
+            if (answered.Equals(_crossing, StringComparison.OrdinalIgnoreCase)) Cross(answered);
+            return;
+        }
         for (int at = 0; at < Tiles.Length; at++) Tiles[at] = (ushort)(body[at * 2] | body[at * 2 + 1] << 8);
         HasBoard = true;
+        if (LevelName.Length > 0) Boards[LevelName] = (ushort[])Tiles.Clone();
+        if (_refreshing)
+        {
+            Links.Clear();
+            Signs.Clear();
+            Kept(_heldLinks, LevelName).Clear();
+            Kept(_heldSigns, LevelName).Clear();
+            _refreshing = false;
+        }
+        AskAround();
         Reach(5);
         Stage = 6;
     }
@@ -1184,23 +1508,45 @@ public sealed partial class OnlineWorld
     private void Received(byte[] body)
     {
         if (body.Length < 6) return;
-        int length = body[5] - Base;
-        if (length < 0 || 6 + length > body.Length) return;
+        int length = Math.Max(0, body[5] - Base), stamp = unchecked((body[0] - Base << 28) + (body[1] - Base << 21) + (body[2] - Base << 14) + (body[3] - Base << 7) + body[4] - Base);
+        if (6 + length > body.Length) return;
         string name = Encoding.Latin1.GetString(body, 6, length);
-        if (name == _largeName) _large.Write(body, 6 + length, body.Length - 6 - length);
-        else FileReceived?.Invoke(name, body[(6 + length)..]);
+        if (length > 0 && WireValues.NameWithoutExtension(name) == name) name += ".gif";
+        if (name == _largeName)
+        {
+            _largeStamp = stamp;
+            _large.Write(body, 6 + length, body.Length - 6 - length);
+        }
+        else { FileDone(name); FileReceived?.Invoke(name, body[(6 + length)..], stamp); }
     }
 
     private string _largeName = "";
     private MemoryStream _large = new();
+    private int _largeStamp;
 
     private void Thing(byte[] body)
     {
         if (body.Length < 3) return;
         int id = Number(body, 3);
-        if (id <= 0 || id >= 1000) return;
+        if (id <= 0) return;
         if (!Npcs.TryGetValue(id, out OnlineNpc? npc)) Npcs[id] = npc = new OnlineNpc { Id = id };
+        else if (id >= 1000 && !SpecialWorld)
+            foreach (OnlinePlayer rider in Others.Values.Where(player => player.Carrier == npc).ToList())
+            {
+                npc.Riders.Remove(rider);
+                (rider.Carrier, rider.Carried, rider.Gani) = (null, -1, "idle");
+            }
+        if (id >= 1000) npc.Level = LevelName;
         ThingProperties(npc, body, 3);
+        if (npc.Snapshot is null && !ServerMode) npc.Snapshot = ThingPropertyWriter.Lines(npc.State());
+        foreach (OnlinePlayer waiting in Others.Values.Where(player => player.Carrier is null && player.RememberedCarrier == id).ToList())
+        {
+            (waiting.Carrier, waiting.CarryOffset) = (npc, (waiting.X, waiting.Y));
+            if (npc.Column is { } column) waiting.GridX = column;
+            if (npc.Row is { } row) waiting.GridY = row;
+            npc.Riders.Add(waiting);
+            (waiting.X, waiting.Y) = (npc.X + waiting.CarryOffset.X, npc.Y + waiting.CarryOffset.Y);
+        }
     }
 
     /// <summary>A weapon given by code 33: the length of its name, the name, then a thing's properties whose first holds its picture (original 0x541570); names starting with a minus are hidden from the choice.</summary>
@@ -1213,7 +1559,9 @@ public sealed partial class OnlineWorld
         OnlineWeapon weapon = Weapons.Find(known => known.Name == name) ?? new OnlineWeapon { Name = name };
         if (!Weapons.Contains(weapon)) Weapons.Add(weapon);
         OnlineNpc scratch = new();
+        _arming = scratch;
         ThingProperties(scratch, body, length + 1);
+        _arming = null;
         (weapon.Image, weapon.Thing) = (scratch.Image, scratch);
         SelectWeapon(Weapons.Count - 1);
         if (SelectedSword < 0) SelectedSword = SelectedWeapon;
@@ -1248,6 +1596,7 @@ public sealed partial class OnlineWorld
 
     private void ThingProperties(OnlineNpc npc, byte[] body, int at)
     {
+        (double fromX, double fromY) = (npc.X, npc.Y);
         int Next() => at < body.Length ? body[at++] - Base : 0;
         string Counted()
         {
@@ -1255,39 +1604,47 @@ public sealed partial class OnlineWorld
             at += length;
             return Encoding.Latin1.GetString(body, at - length, length);
         }
+        List<int> told = new();
         while (at < body.Length)
         {
-            switch (Next())
+            int property = Next();
+            told.Add(property);
+            switch (property)
             {
                 case 0: { int length = Math.Clamp(Next(), 0, body.Length - at); string image = Encoding.Latin1.GetString(body, at, length); at += length; npc.Image = image.Length > 0 && !image.Contains('.') && image != "#c#" ? image + ".gif" : image; break; }
-                case 1: { int length = Math.Clamp(Next() << 7 | Next(), 0, body.Length - at); npc.Script = Encoding.Latin1.GetString(body, at, length); at += length; Compile(npc); break; }
+                case 1: { int length = Math.Clamp(Next() << 7 | Next(), 0, body.Length - at); npc.Script = Encoding.Latin1.GetString(body, at, length); at += length; npc.MarkZone(); Compile(npc); break; }
                 case 2: npc.X = Next() / 2.0; break;
                 case 3: npc.Y = Next() / 2.0; break;
                 case 13:
                 {
                     int flags = Next();
+                    npc.ShowBits = flags;
                     npc.Host.ServerShows((flags & 1) != 0);
                     if ((flags & 6) != 0) npc.Host.Npc.Layer = (flags & 4) != 0 ? -1 : 1;
                     else if ((flags & 0x20) == 0) npc.Host.Npc.Layer = 0;
                     break;
                 }
-                case 14: { bool passable = (Next() & 1) != 0; if (!npc.Host.Npc.LocalChange) npc.Host.Npc.NotBlocking = passable; break; }
-                case 4: npc.Host.HalfHearts = Next(); break;
-                case 5: npc.Host.Rupees = Next() << 14 | Next() << 7 | Next(); break;
-                case 6: npc.Host.Darts = Next(); break;
-                case 7: npc.Host.Bombs = Next(); break;
+                case 14: { int blocking = Next(); npc.BlockBits = blocking; bool passable = (blocking & 1) != 0; if (!npc.Host.Npc.LocalChange) npc.Host.Npc.NotBlocking = passable; break; }
+                case 4: { int before = npc.Host.HalfHearts; npc.Host.HalfHearts = Next(); if (SpecialWorld) break; if (npc.Host.Figure is { } hurt) { if (npc.Host.HalfHearts > 0) (hurt.HeartTicks, hurt.HalfHearts) = (60, npc.Host.HalfHearts); } else if (npc.Host.HalfHearts != before) npc.Host.Counter = (5, npc.Host.HalfHearts / 2.0, 20); break; }
+                case 5: { int before = npc.Host.Rupees; npc.Host.Rupees = Next() << 14 | Next() << 7 | Next(); if (npc.Host.Rupees != before) npc.Host.Counter = (0, npc.Host.Rupees, 20); break; }
+                case 6: { int before = npc.Host.Darts; npc.Host.Darts = Next(); if (npc.Host.Darts != before) npc.Host.Counter = (4, npc.Host.Darts, 20); break; }
+                case 7: { int before = npc.Host.Bombs; npc.Host.Bombs = Next(); if (npc.Host.Bombs != before) npc.Host.Counter = (3, npc.Host.Bombs, 20); break; }
                 case 8: npc.Host.GlovePower = Next(); break;
                 case 33: npc.Host.Alignment = Next(); break;
-                case 9 or 41 or 42 or 43: Next(); break;
-                case 21 or (>= 36 and <= 40) or (>= 44 and <= 47) or (>= 53 and <= 73): { int length = Math.Clamp(Next(), 0, body.Length - at); at += length; break; }
+                case 9: npc.Host.BombPower = Next(); break;
+                case 41: npc.Column = Next(); foreach (OnlinePlayer rider in npc.Riders) rider.GridX = npc.Column.Value; break;
+                case 42: npc.Row = Next(); foreach (OnlinePlayer rider in npc.Riders) rider.GridY = npc.Row.Value; break;
+                case 43: { int height = Next() - 50; npc.Host.KeptHeight = height is >= -50 and <= 170 ? height : null; break; }
+                case 21: { string horse = Counted(); npc.Horse = horse.Length > 0 ? horse : null; break; }
+                case (>= 36 and <= 40) or (>= 44 and <= 47) or (>= 53 and <= 73): npc.Parameters[property <= 40 ? property - 0x24 + 1 : property <= 47 ? property - 0x2C + 6 : property - 0x35 + 10] = Counted(); break;
                 case 10: { int power = Next(); npc.Host.SwordPower = power >= 10 ? power - 30 : power; npc.Sword = power >= 10 ? Counted() : power is >= 1 and <= 4 ? $"sword{power}.png" : ""; break; }
                 case 11: { int power = Next(); npc.Host.ShieldPower = power >= 10 ? power - 10 : power; npc.Shield = power >= 10 ? Counted() : power is >= 1 and <= 3 ? $"shield{power}.png" : ""; break; }
-                case 12: npc.Animation = Counted().Split(',')[0]; break;
+                case 12: { string animation = Counted(); int comma = animation.IndexOf(','); (npc.Animation, npc.AnimationParameters) = comma < 0 ? (animation, "") : (animation[..comma], animation[(comma + 1)..]); break; }
                 case 35: npc.Body = Counted(); break;
                 case >= 23 and <= 32: { int saved = body[at - 1] - Base - 23; npc.Host.Saves[saved] = Next(); break; }
                 case 15: { string said = Counted(); (npc.Host.Message, npc.Host.MessageTicks) = (said, said.Length > 0 ? 61 : 0); break; }
-                case 18: npc.Host.Facing = Next() & 3; break;
-                case 16: at += 2; break;
+                case 18: { int value = Next(); npc.HeldFrame = value >> 2; npc.Host.Facing = value & 3; if (npc.Host.Figure is { Gani: "def" } figure && value >> 2 < (AnimationFrames?.Invoke("def") ?? int.MaxValue)) figure.Step = value >> 2; break; }
+                case 16: npc.Host.HurtWay = ((Next() - 32) / 32.0, (Next() - 32) / 32.0); break;
                 case 17: at += 3; break;
                 case 19: npc.Colors = new[] { Next(), Next(), Next(), Next(), Next() }; break;
                 case 20: { int length = Math.Clamp(Next(), 0, body.Length - at); npc.Nickname = Encoding.Latin1.GetString(body, at, length); at += length; break; }
@@ -1297,6 +1654,18 @@ public sealed partial class OnlineWorld
             }
         }
         npc.Dress();
+        if (npc != _arming && !npc.Host.Npc.Destroyed && !SpecialWorld && HasBoard && (npc.X != fromX || npc.Y != fromY) && Covers(npc, Self.X + 1.5, Self.Y + 2))
+        {
+            npc.Host.Raise("playertouchsme");
+            foreach (OnlineNpc other in Weapons.Select(weapon => weapon.Thing).Concat(Npcs.Values.Where(thing => thing != npc)).ToList()) other.Host.Raise("playertouchsother");
+        }
+        if (npc.Snapshot is { } kept)
+        {
+            List<string> refreshed = kept.ToList();
+            ThingState state = npc.State();
+            foreach (int property in told) if (property is >= 0 and < 74 && property < refreshed.Count) refreshed[property] = (char)(property + 32) + ThingPropertyWriter.Write(property, state);
+            npc.Snapshot = refreshed;
+        }
     }
 
     /// <summary>The links of the level, one per packet 1 (original 0x548FBD).</summary>
@@ -1313,7 +1682,13 @@ public sealed partial class OnlineWorld
     }
 
     /// <summary>Players who threw what they carry (packet 21, original 0x54D2BC), for the client to take.</summary>
-    public Queue<OnlinePlayer> Thrown { get; } = new();
+    public Queue<(OnlinePlayer Player, int Steps, int BombPower)> Thrown { get; } = new();
+
+    /// <summary>The pairs of looks a thrown thing hides a bomb in, the bomb's power being the row plus one and its picture the first (the table at 0x58EEF8).</summary>
+    public static readonly (int First, int Second)[] BombLooks = { (65, 66), (321, 66), (347, 348) };
+
+    /// <summary>Puts down the bomb a thrown thing hid where it landed (original 0x57806D).</summary>
+    public void PlantThrownBomb(int power, double x, double y) => PutBomb(power, x, y);
 
     /// <summary>The things lying on the ground (packets 22 and 23).</summary>
     public List<DroppedItem> Items { get; } = new();
@@ -1327,18 +1702,102 @@ public sealed partial class OnlineWorld
     /// <summary>A sword swing at the baddies: each one hit takes the damage here and gives the message for the server (code 16: number, the offset in sixteenths from four tiles back, the power; 0x54759C).</summary>
     public List<string> StrikeBaddies(int facing, double x, double y, int power)
     {
-        BaddyHits hits = new() { Online = !_offline, IsLevelLeader = Leading };
+        BaddyHits hits = new() { Online = !_offline, IsLevelLeader = Leading, Parried = (sparkX, sparkY) => (SparkTicks, SparkAt) = (4, (sparkX, sparkY)), Heard = Detonations.Enqueue };
         ActorCombat combat = new(hits);
         foreach (Actor baddy in Baddies.Values) combat.Strike(baddy, null!, x, y, facing, power);
         return hits.Messages;
     }
 
     /// <summary>One tick of the sleeping thing scripts.</summary>
+    /// <summary>The frames counted so far (the game's counter at +0x258, raised each frame at 0x53D1FC).</summary>
+    public int Frames { get; private set; }
+
+    /// <summary>The ticks since dying, counted to thirty (the player field +0x1DC, 0x53CCE3).</summary>
+    public int DeadTicks { get; private set; }
+
+    /// <summary>A key on a dead player twenty-eight ticks after dying revives them, the weapon menu key (game key 9) aside, with hearts by their ap: three below twenty, at most five below forty, else all (original 0x534FAB, 0x529284).</summary>
+    public bool Revive(bool menuKey)
+    {
+        if (menuKey || SpecialWorld || Self.HalfHearts > 0 || DeadTicks < 28) return false;
+        Self.HalfHearts = 2 * (Self.Alignment < 20 ? 3 : Self.Alignment < 40 ? Math.Min(5, Self.MaxHearts) : Self.MaxHearts);
+        (DeadTicks, Self.NameTicks, Wounded, _hurt, Frames, HurtPower, _slideX, _slideY, _lavaTicks, SparkTicks) = (0, 60, true, 0, 0, 0, 0, 0, 0, -1);
+        Array.Clear(KeysDown, 0, 10);
+        (Self.Status, Disarmed, Frozen, DefaultMovement, CarryTaken, Unseen) = (Self.Status | 0x10, false, 0, true, true, 0);
+        (Mounted, SwordHidden, Run, HudParts, Features) = (null, -1, -1, 0x7FF, 0xFFFF);
+        if (Respawn is not { } place)
+        {
+            Self.Direction = 2;
+            if (!_offline) (Self.X, Self.Y, Respawn) = (30.5, 30, (LevelName, 30.5, 30, 2));
+            return true;
+        }
+        if (!_offline && ServerMode) return true;
+        Self.Direction = place.Facing;
+        if (place.Level == LevelName) (Self.X, Self.Y) = (place.X, place.Y);
+        else Warps.Enqueue((place.Level, place.X, place.Y));
+        return true;
+    }
+
+    private int _lavaTicks;
+
+    /// <summary>Showcharacter things in a sword pose hurt the other showcharacter things their swing reaches, on a tick that is not paused and while the player lives (original 0x53CF07, 0x53DF0C, 0x53DFC8).</summary>
+    public void StepCharacterSwords()
+    {
+        if (Self.HalfHearts <= 0 || PauseShown && (Features & 2) != 0 && !Sparring) return;
+        List<OnlineNpc> characters = Here.Where(npc => npc.Host.Npc.IsCharacter && npc.Host.Figure is not null).ToList();
+        foreach (OnlineNpc swinger in characters)
+        {
+            OnlinePlayer figure = swinger.Host.Figure!;
+            string pose = figure.Gani.Split(',')[0].Trim();
+            int kind = NumberedAnimations.Sprite(pose, figure.Step), poseKind = Array.IndexOf(NumberedAnimations.Names, pose.EndsWith(".gani", StringComparison.OrdinalIgnoreCase) ? pose[..^5].ToLowerInvariant() : pose.ToLowerInvariant());
+            if (kind is < 9 or > 13 || (figure.Status & 0x20) != 0) continue;
+            int direction = CharacterFacts.ShownFacing(figure.Direction, false, poseKind >= 0 ? poseKind : null, 0, figure.Step);
+            List<SwordTarget> targets = new();
+            foreach (OnlineNpc npc in characters)
+            {
+                SwordTarget target = new() { X = npc.X, Y = npc.Y, Power = npc.Host.HalfHearts / 2.0, Immune = (npc.Host.Figure!.Status & 8) != 0 };
+                target.Effect = (x, y) => Heard.Enqueue((LevelSteps.LiftSound(npc.Host.Figure!.Male), x, y));
+                target.RunEvent = name =>
+                {
+                    npc.Host.HalfHearts = (int)Math.Round(target.Power * 2);
+                    if (target.Stun > 0 && npc.Host.Figure is { } struck) struck.HeartTicks = target.Stun;
+                    npc.Host.Raise(name);
+                };
+                targets.Add(target);
+            }
+            SwordCone.Run(SpecialWorld, kind, direction, swinger.X, swinger.Y, swinger.Host.SwordPower / 2.0, targets);
+            for (int at = 0; at < characters.Count; at++) if (targets[at].MotionX != 0 || targets[at].MotionY != 0) characters[at].Host.HurtWay = (targets[at].MotionX, targets[at].MotionY);
+        }
+    }
+
+    /// <summary>The ticks a shield spark shows, -1 when none (original +0x364).</summary>
+    public int SparkTicks { get; set; } = -1;
+    /// <summary>Where the shield spark shows (original +0x3A0, +0x3A8).</summary>
+    public (double X, double Y) SparkAt { get; private set; }
+
+    /// <summary>Standing on lava over a hundred ticks takes half a heart and starts the count again; leaving it, or a shown pause, stops the count (original +0x36C, 0x53DA14, 0x53CE4A).</summary>
+    public void Burn(bool onLava)
+    {
+        if (Self.HalfHearts <= 0) return;
+        if (!onLava || PauseShown && (Features & 2) != 0 && !Sparring) { _lavaTicks = 0; return; }
+        if (++_lavaTicks <= 100) return;
+        _lavaTicks = 0;
+        if (Ghost) return;
+        (Self.HalfHearts, Wounded) = (Self.HalfHearts - 1, true);
+    }
+
+    private bool _snapshotDue;
+
+    /// <summary>The level, place and facing taken on entering the first level, where reviving returns to (the player fields 0x3C0, 0x3B8 and 0x3B0, 0x52E1E3, 0x5294F7).</summary>
+    public (string Level, double X, double Y, int Facing)? Respawn { get; private set; }
+
     public void StepScripts()
     {
+        Frames++;
+        if (_snapshotDue && LevelName.Length > 0) (Respawn, _snapshotDue) = ((LevelName, Self.X, Self.Y, Self.Direction), false);
+        DeadTicks = Self.HalfHearts > 0 ? 0 : Math.Min(30, DeadTicks + 1);
         foreach (OnlineNpc npc in Npcs.Values) npc.Host.Tick();
         foreach (OnlineWeapon weapon in Weapons.ToList()) weapon.Thing.Host.Tick();
-        _animation?.Host.Tick();
+        if (_animation is { } shown) { OnOwner(shown); shown.Host.Tick(); }
         Enliven();
         StepProjectiles();
         StepFollowers();
@@ -1349,6 +1808,12 @@ public sealed partial class OnlineWorld
     /// <summary>Gives the script of a named animation; objects' animation scripts run only once set.</summary>
     public Func<string, string>? AnimationScript { get; set; }
 
+    /// <summary>Whether the named animation is CONTINUOUS, which keeps its script from restarting when only its parameters change (original 0x56E615, 0x570441).</summary>
+    public Func<string, bool>? AnimationContinuous { get; set; }
+
+    /// <summary>The number of frames of the named animation, or nothing when unknown.</summary>
+    public Func<string, int?>? AnimationFrames { get; set; }
+
     /// <summary>The scripts run for objects' animations, whose pictures are drawn with the objects'.</summary>
     public IEnumerable<OnlineNpc> AnimationsRunning => _animatedObjects.Values.Where(entry => entry.Runner is not null).Select(entry => entry.Runner!);
 
@@ -1358,8 +1823,8 @@ public sealed partial class OnlineWorld
     private void Enliven()
     {
         if (AnimationScript is null) return;
-        foreach (OnlineNpc npc in Npcs.Values.ToList()) Enliven(npc, npc.Host.Hidden ? "" : npc.Host.Figure?.Gani ?? "", () => (npc.X, npc.Y), at => npc.Host.Figure?.Attributes[at] ?? "");
-        foreach (OnlinePlayer other in Others.Values.ToList()) Enliven(other, other.Level.Length == 0 || other.Level == LevelName ? other.Gani : "", () => (other.X, other.Y), at => other.Attributes[at] ?? "");
+        foreach (OnlineNpc npc in Npcs.Values.ToList()) Enliven(npc, npc.Host.Hidden || npc.Host.Figure is null ? "" : npc.Host.Figure.Gani.Trim().Length > 0 ? npc.Host.Figure.Gani : "idle", () => (npc.X, npc.Y), at => npc.Host.Figure?.Attributes[at] ?? "");
+        foreach (OnlinePlayer other in Others.Values.ToList()) Enliven(other, other.Level.Length == 0 || other.Level == LevelName ? other.Gani.Trim().Length > 0 ? other.Gani : "idle" : "", () => (other.X, other.Y), at => other.Attributes[at] ?? "");
         foreach (object gone in _animatedObjects.Keys.Where(owner => owner is OnlineNpc npc ? !Npcs.ContainsValue(npc) : !Others.ContainsValue((OnlinePlayer)owner)).ToList())
         {
             Hush(_animatedObjects[gone].Runner);
@@ -1387,20 +1852,23 @@ public sealed partial class OnlineWorld
         string name = shown.Split(',', '[')[0].Trim();
         if (_animatedObjects.TryGetValue(owner, out (string Name, OnlineNpc? Runner) known) && known.Name == name)
         {
-            known.Runner?.Host.Tick();
+            string parameters = shown.IndexOf(',') is >= 0 and var at ? shown[(at + 1)..] : "";
+            if (known.Runner is { } runner) { (runner.X, runner.Y) = place(); (runner.Host.Facing, runner.Column, runner.Row, runner.Host.Npc.Layer) = owner is OnlinePlayer player ? (player.Direction, player.GridX, player.GridY, 0) : (((OnlineNpc)owner).Host.Facing, ((OnlineNpc)owner).Column, ((OnlineNpc)owner).Row, ((OnlineNpc)owner).Host.Npc.Layer); if (parameters != runner.Host.OwnParameters) { runner.Host.OwnParameters = parameters; if (AnimationContinuous?.Invoke(name) != true) runner.Host.Raise("playerenters"); } runner.Host.Tick(); }
             return;
         }
         Hush(known.Runner);
         string text = name.Length > 0 ? AnimationScript!(name) : "";
-        _animatedObjects[owner] = (name, text.Length > 0 ? Start(text, place, attributes) : null);
+        _animatedObjects[owner] = (name, text.Length > 0 ? Start(text, place, attributes, shown.IndexOf(',') is >= 0 and var comma ? shown[(comma + 1)..] : "") : null);
     }
 
-    private OnlineNpc Start(string script, Func<(double X, double Y)> place, Func<int, string> attributes)
+    private OnlineNpc Start(string script, Func<(double X, double Y)> place, Func<int, string> attributes, string parameters = "")
     {
         OnlineNpc runner = new() { Script = script };
         (runner.X, runner.Y) = place();
         Compile(runner, bindOnly: true);
-        (runner.Host.Player, runner.Host.Attribute) = (place, attributes);
+        (runner.Host.Player, runner.Host.Attribute, runner.Host.CommandMask) = (place, attributes, () => 4);
+        Func<int, (double X, double Y)?> others = runner.Host.PlayerAt;
+        runner.Host.PlayerAt = at => at is -1 or 0 ? place() : others(at);
         runner.Host.PlaySound = sound => Heard.Enqueue((sound, place().X, place().Y));
         runner.Host.Sustain = (start, sound) =>
         {
@@ -1411,24 +1879,30 @@ public sealed partial class OnlineWorld
         };
         try
         {
+            runner.Host.OwnParameters = parameters;
             if (runner.Host.Compile(script)) runner.Host.Raise("playerenters");
         }
         catch (Exception error) when (error is ArgumentException or IndexOutOfRangeException or InvalidOperationException or FormatException) { }
         return runner;
     }
 
+    private void OnOwner(OnlineNpc thing) => (thing.X, thing.Y, thing.Host.Facing, thing.Column, thing.Row, thing.Host.Npc.Layer) = (Self.X, Self.Y, Self.Direction, Self.GridX, Self.GridY, 0);
+
     private OnlineNpc? _animation;
     private int _animationStarts;
     private string _animated = "";
 
     /// <summary>Runs the SCRIPT section of the animation the player shows, started afresh with "playerenters" when the animation changes.</summary>
-    public void Animate(string name, Func<string, string> script, int starts = 0)
+    public void Animate(string name, Func<string, string> script, int starts = 0, string arguments = "")
     {
+        if (name.Trim().Length == 0) (name, arguments) = ("idle", "");
+        if (name.IndexOf(',') is >= 0 and var comma) (name, arguments) = (name[..comma].Trim(), arguments.Length > 0 ? arguments : name[(comma + 1)..]);
         bool restarted = starts != _animationStarts;
         _animationStarts = starts;
         if (name == _animated)
         {
-            if (restarted) _animation?.Host.Raise("playerenters");
+            if (_animation is { } again && (restarted || arguments != again.Host.OwnParameters && AnimationContinuous?.Invoke(name) != true)) { OnOwner(again); again.Host.OwnParameters = arguments; again.Host.Raise("playerenters", arguments); }
+            else if (_animation is { } kept) kept.Host.OwnParameters = arguments;
             return;
         }
         _animated = name;
@@ -1437,6 +1911,9 @@ public sealed partial class OnlineWorld
         if (_animation is null) return;
         Compile(_animation);
         _animation.Host.OnAMap = () => OnBigMap || OnTerrainMap;
+        OnOwner(_animation);
+        _animation.Host.OwnParameters = arguments;
+        if (arguments.Length > 0) _animation.Host.Raise("playerenters", arguments);
     }
 
     /// <summary>The heights that part the kinds of terrain, which animation scripts read and may set (groundheights, original 0x4F1D00; defaults from the exe).</summary>
@@ -1532,8 +2009,8 @@ public sealed partial class OnlineWorld
         if (Projectiles.Count == 0) return;
         double Ground(double x, double y) => Height(Corner.Column * Board.Size + x, Corner.Row * Board.Size + y);
         OnlineNpc? struck = null;
-        StrikeWorld strike = new(false, shot => Ground(shot.X, shot.Y), Corner.Column * Board.Size + Self.X, Corner.Row * Board.Size + Self.Y, Ground(Self.X, Self.Y), true, (_, _) => null,
-            (x, y) => Npcs.Values.FirstOrDefault(thing => !thing.Host.Hidden && Covers(thing, x, y)) is { } hit ? (struck = hit, Ground(hit.X, hit.Y), Extent(hit).Height) is var found ? (found.Item2, found.Item3) : null : null, (x, y) => Blocked(x, y), () => { });
+        StrikeWorld strike = new(false, shot => Ground(shot.X, shot.Y), Corner.Column * Board.Size + Self.X, Corner.Row * Board.Size + Self.Y, Ground(Self.X, Self.Y), true, (x, y) => NoKilling ? null : Others.Values.FirstOrDefault(other => (OnBigMap ? other.GridX * 64 + other.X - Corner.Column * Board.Size : other.Level == Self.Level ? other.X : double.NaN) is var left && (OnBigMap ? other.GridY * 64 + other.Y - Corner.Row * Board.Size : other.Y) is var top && (other.Status & 9) == 0 && left + 0.5 <= x && left + 2.5 >= x && top + 1 <= y && top + 3 >= y) is { } hit ? (hit, Ground(hit.X, hit.Y)) : null,
+            (x, y) => Here.FirstOrDefault(thing => !thing.Host.Hidden && Covers(thing, x, y)) is { } hit ? (struck = hit, Ground(hit.X, hit.Y), Extent(hit).Height) is var found ? (found.Item2, found.Item3) : null : null, (x, y) => Blocked(x, y), () => { }, _gravity.Value);
         foreach (Projectile shot in Projectiles.ToList())
         {
             struck = null;
@@ -1555,19 +2032,20 @@ public sealed partial class OnlineWorld
         foreach (OnlineWeapon weapon in Weapons.ToList()) weapon.Thing.Host.Raise("actionprojectile2", value);
     }
 
-    /// <summary>The item key: the chosen weapon's script runs "weaponfired" at the player's place (the item branch of original 0x5366BC).</summary>
+    /// <summary>The item key: the chosen weapon's script runs "weaponfired" at the player's place (the item branch of original 0x5366BC); the weapon is centred on the player and faces the player's way in the player's map cell first, as for every event of a weapon (0x55AD0D, 0x55AD91, 0x55ADF7).</summary>
     public void FireWeapon()
     {
         if (Disarmed || SelectedWeapon < 0 || SelectedWeapon >= Weapons.Count) return;
         OnlineNpc thing = Weapons[SelectedWeapon].Thing;
-        (thing.X, thing.Y) = (Self.X, Self.Y);
-        thing.Host.Raise("weaponfired");
+        (int width, int height) = Extent(thing);
+        (thing.X, thing.Y, thing.Host.Facing, thing.Column, thing.Row, thing.Host.Npc.Layer) = (Self.X + 1.5 - width / 32.0, Self.Y + 2.0 - height / 32.0, Self.Direction, Self.GridX, Self.GridY, 0);
+        thing.Host.Raise(Self.Horse.Length > 0 ? "firedonhorse" : "weaponfired");
     }
 
     /// <summary>One game tick of the baddies as a player who does not lead the level: dead ones go, the rest take their tick (original 0x5254F0).</summary>
     public void StepBaddies()
     {
-        BaddyHits host = new() { Online = !_offline, IsLevelLeader = Leading };
+        BaddyHits host = new() { Online = !_offline, IsLevelLeader = Leading, Heard = _offline ? Detonations.Enqueue : null };
         if (_offline ? _hero is not null : Leading)
         {
             _hero ??= Hero();
@@ -1597,6 +2075,9 @@ public sealed partial class OnlineWorld
                     if (!baddy.NoticeTextPending && baddy.TouchTextPending) (baddy.TouchTextPending, baddy.Text, baddy.TextTimer) = (false, baddy.TouchText, 20);
                 }
                 combat.Tick(baddy, null, null!, null);
+                if (!baddy.Removed) continue;
+                Baddies.Remove(id);
+                if (Baddies.Count == 0) foreach (OnlineNpc npc in Npcs.Values.ToList()) npc.Host.Raise("compusdied");
             }
     }
 
@@ -1606,8 +2087,11 @@ public sealed partial class OnlineWorld
         public bool Online { get; init; } = true;
         public Action<Actor>? Moved;
         public bool IsLevelLeader { get; init; }
-        public bool NoRebound => true;
-        public void Sound(string name, double x, double y) { }
+        public Action<double, double>? Parried;
+        public bool NoRebound => Parried is null;
+        public void Rebound(double x, double y) => Parried?.Invoke(x, y);
+        public Action<string>? Heard;
+        public void Sound(string name, double x, double y) => Heard?.Invoke(name);
         private static char Offset(double value) => (char)(32 + (int)Math.Floor((Math.Clamp(value, -4.0, 4.0) + 4.0) * 16.0));
         public void SendHit(int actorId, int power, double x, double y) => Messages.Add($"{(char)(32 + actorId)}{Offset(x)}{Offset(y)}{(char)(32 + power)}");
         public bool CanBeHurt(Player player) => false;
@@ -1649,7 +2133,7 @@ public sealed partial class OnlineWorld
         public void Sound(string name, double x, double y) => world.Detonations.Enqueue(name);
         public void Effect(Board level, int kind, double x, double y)
         {
-            world.Detonations.Enqueue(kind == 5 ? "water.wav" : "crush.wav");
+            world.Heard.Enqueue(LevelSteps.EffectSound(kind, x, y));
             world.AddLeaps(kind, x, y);
         }
         public void Launch(Board level, int sprite, double x, double y, int direction, int extra)
@@ -1662,9 +2146,15 @@ public sealed partial class OnlineWorld
 
     private void Baddy(int id, string properties)
     {
-        if (!Baddies.TryGetValue(id, out Actor? actor)) Baddies[id] = actor = new Actor { Id = id, TextTimer = -1, NoticeTextPending = true, HitTextPending = true, TouchTextPending = true };
-        bool dead = false;
+        if (!Baddies.TryGetValue(id, out Actor? actor))
+        {
+            Baddies[id] = actor = new Actor { Id = id, TextTimer = -1, NoticeTextPending = true, HitTextPending = true, TouchTextPending = true };
+            AddLeaps(0, 30.5, 30.0);
+            Heard.Enqueue(LevelSteps.EffectSound(0, 30.5, 30.0));
+        }
+        (bool dead, int kind) = (false, actor.Kind);
         actor.Apply(properties, () => dead = true);
+        if (!dead && kind == 9 && actor.Kind != 9) { AddLeaps(0, actor.X, actor.Y); Heard.Enqueue(LevelSteps.EffectSound(0, actor.X, actor.Y)); }
         if (actor.ImageName.Length == 0) actor.ImageName = BaddyPictures.Of(actor.Kind);
         if (dead) Baddies.Remove(id);
     }
@@ -1690,16 +2180,16 @@ public sealed partial class OnlineWorld
     /// <summary>The sounds of bombs gone off and of thing scripts, for the client to play.</summary>
     public Queue<string> Detonations { get; } = new();
 
-    /// <summary>The pieces of explosions now showing, each with its place, shape number, time left and sprite.</summary>
-    public List<(double X, double Y, int Piece, int Left, int Sprite, int Power)> Flames { get; } = new();
+    /// <summary>The pieces of explosions now showing, each with its place, shape number, time left, sprite, power, owner and the rise a beam adds to its height spot (original 0x57E83D).</summary>
+    public List<(double X, double Y, int Piece, int Left, int Sprite, int Power, int Owner, double Rise)> Flames { get; } = new();
 
     private static readonly (int X, int Y)[] Ways = { (0, -1), (-1, 0), (0, 1), (1, 0) };
 
-    private void Explode(int reach, double x, double y, int power)
+    private void Explode(int reach, double x, double y, int power, int owner = -1)
     {
         foreach ((int piece, int across, int down) in ExplosionShape.Of(reach))
         {
-            Flames.Add((x + across, y + down, piece, 11, ExplosionStep.Frame(piece, 11), power));
+            Flames.Add((x + across, y + down, piece, 11, ExplosionStep.Frame(piece, 11), power, owner, 0));
             NewFlames.Enqueue((x + across, y + down, piece));
             foreach ((double dx, double dy) in new[] { (0.5, 0.5), (1.5, 0.5), (0.5, 1.5), (1.5, 1.5) })
                 if (BombAt(x + across + dx, y + down + dy) is { } caught) SetOff(caught);
@@ -1717,7 +2207,7 @@ public sealed partial class OnlineWorld
         foreach ((int piece, int across, int down) in BeamShape.Of(from.Direction & 3, length))
         {
             (double x, double y) = (from.X + 0.5 + handX + across, from.Y + 1 + handY + down);
-            Flames.Add((x, y, piece, 11, ExplosionStep.Frame(piece, 11), 1));
+            Flames.Add((x, y, piece, 11, ExplosionStep.Frame(piece, 11), 1, -1, 1));
             NewFlames.Enqueue((x, y, piece));
         }
         Detonations.Enqueue("fire.wav");
@@ -1772,6 +2262,8 @@ public sealed partial class OnlineWorld
 
     /// <summary>The ticks left of being hurt, forty from a hit; walking waits until under thirty.</summary>
     public int HurtTicks => _hurt;
+    /// <summary>Whether light effects are on: off while "Don't use Direct3D (lights)" is ticked (original 0x4F2473).</summary>
+    public static Func<bool> LightsEnabled { get; set; } = () => true;
 
     /// <summary>The way a hit knocks the player, also set by the server (packet 38).</summary>
     public (double X, double Y) Knock => (_slideX, _slideY);
@@ -1788,7 +2280,8 @@ public sealed partial class OnlineWorld
     /// <summary>Takes health in hearts and knocks the player the given way, unless already hurt, swimming or dead (original 0x53442C).</summary>
     public void Hurt(double hearts, double x, double y)
     {
-        if (Ghost || _hurt > 0 || Swimming || Self.HalfHearts <= 0) return;
+        if (Ghost || _hurt > 0 || Swimming || Self.HalfHearts <= 0 || ServerMode && Frozen > 0) return;
+        Withdraw();
         Self.HalfHearts = Math.Max(0, Self.HalfHearts - (int)Math.Round(hearts * 2));
         if (x == 0 && y == 0) y = 1;
         double length = Math.Sqrt(x * x + y * y);
@@ -1814,6 +2307,8 @@ public sealed partial class OnlineWorld
     public Queue<(double X, double Y, int Piece)> NewFlames { get; } = new();
 
     /// <summary>The flying pieces' parts for each kind and tick, read from arrays.dat.</summary>
+    /// <summary>The sprite entries of arrays.dat, which a snapshot reads an arrow's picture from.</summary>
+    public static IReadOnlyList<uint> ShotSprites { get; set; } = Array.Empty<uint>();
     public static IReadOnlyList<IReadOnlyList<IReadOnlyList<int>>> LeapTable { get; set; } = Array.Empty<IReadOnlyList<IReadOnlyList<int>>>();
 
     /// <summary>The flying pieces in the air: where, which kind and which tick they are on (from minus one; original 0x57F7C0).</summary>
@@ -1851,36 +2346,47 @@ public sealed partial class OnlineWorld
     {
         for (int at = Flames.Count - 1; at >= 0; at--)
         {
-            (double x, double y, int piece, int left, _, int power) = Flames[at];
-            Npcs.Values.FirstOrDefault(npc => npc.Host.Active && Covers(npc, x + 1.0, y + 1.0))?.Host.Raise("exploded");
+            (double x, double y, int piece, int left, _, int power, int owner, double rise) = Flames[at];
+            Here.FirstOrDefault(npc => npc.Host.Active && Covers(npc, x + 1.0, y + 1.0))?.Host.Raise("exploded");
             ShootBaddy(x + 1.0, y + 1.0, piece <= 1 ? 0 : piece <= 3 ? 1 : piece <= 6 ? 2 : 3, 8, true);
-            if (Math.Abs(x + 1.0 - (Self.X + 1.5)) < 1.0 && Math.Abs(y + 1.0 - (Self.Y + 2.0)) < 1.0)
+            if (Math.Abs(x + 1.0 - (Self.X + 1.5)) < 1.0 && Math.Abs(y + 1.0 - (Self.Y + 2.0)) < 1.0 && !(NoKilling && !_offline && Others.ContainsKey(owner)))
             {
                 (int awayX, int awayY) = Ways[piece == 0 || piece == 1 ? 0 : piece <= 3 ? 1 : piece <= 6 ? 2 : 3];
                 Hurt(Flames[at].Power == 3 ? 1.0 : 0.5, awayX, awayY);
+                if (Others.TryGetValue(owner, out OnlinePlayer? bomber)) KilledBy(bomber);
             }
             if (--left < 0) Flames.RemoveAt(at);
-            else Flames[at] = (x, y, piece, left, ExplosionStep.Frame(piece, left), power);
+            else Flames[at] = (x, y, piece, left, ExplosionStep.Frame(piece, left), power, owner, rise);
         }
     }
 
     /// <summary>The arrows in flight.</summary>
     public List<ShotThing> Shots { get; } = new();
+    /// <summary>How many horses the level has, as horsescount reads it.</summary>
+    public int HorseCount => Horses.Count;
 
     /// <summary>Flies each arrow one step and removes those that are over.</summary>
     public void StepShots()
     {
         ShotSteps steps = null!;
+        ShotThing flying = null!;
         steps = new()
         {
+            Sent = kind =>
+            {
+                if (!_offline && kind is >= 0x6B and < 0x6F)
+                    FlagReports.Enqueue((9, new string(new[] { (char)(32 + (int)Math.Round(flying.X * 2)), (char)(32 + (int)Math.Round(flying.Y * 2)), (char)(32 + kind - 0x6B + 8), (char)(32 + kind), (char)(33 + flying.Mode) })));
+            },
             Shut = (x, y) => Blocked(x, y),
             ObjectsStrike = (x, y, direction) => ShootBaddy(x, y, direction, 6, false),
             RulesOn = true, PlayerCanBeHit = true, PlayerX = Self.X, PlayerY = Self.Y, PlayerDirection = Self.Direction, PlayerPower = Self.ShieldPower,
-            Defending = Self.Gani is "idle" or "walkslow", HurtPlayer = Hurt,
+            Defending = Self.Gani is "idle" or "walkslow", HurtPlayer = (amount, x, y) => { Hurt(amount, x, y); steps.PlayerHealth = Self.HalfHearts / 2.0; },
+            KillReport = () => KilledBy(Others[flying.Owner]),
+            Knock = () => (SparkTicks, SparkAt) = (4, (Self.X + (Self.Direction == 1 ? 1 : Self.Direction == 3 ? -1 : 0), Self.Y + (Self.Direction == 0 ? 1 : Self.Direction == 2 ? -1 : 0))),
             Sound = (name, _, _) => Detonations.Enqueue(name),
             NpcShot = (x, y) =>
             {
-                OnlineNpc? struck = Npcs.Values.FirstOrDefault(other => other.Host.Active && Covers(other, x, y));
+                OnlineNpc? struck = Here.FirstOrDefault(other => other.Host.Active && Covers(other, x, y));
                 if (struck is not null)
                 {
                     struck.Host.ShotBy = steps.Striking == 1 ? 1 : 2;
@@ -1890,7 +2396,7 @@ public sealed partial class OnlineWorld
                 return struck is not null;
             },
         };
-        Shots.RemoveAll(shot => ShotStep.Run(shot, steps));
+        Shots.RemoveAll(shot => { (flying, steps.EditorOwned, steps.EditorOwnerListed, steps.PlayerHealth) = (shot, !_offline && Others.ContainsKey(shot.Owner), NoKilling, Self.HalfHearts / 2.0); return ShotStep.Run(shot, steps); });
     }
 
     /// <summary>Counts the bombs down, flickering near the end, and removes the spent ones.</summary>
@@ -1920,7 +2426,19 @@ public sealed partial class OnlineWorld
     public void Glide()
     {
         foreach (OnlinePlayer player in Others.Values)
-            PathAdvance.Run(player.Path, () => (player.X, player.Y), (x, y) => (player.X, player.Y) = (x, y), facing => player.Direction = facing);
+            PathAdvance.Run(player.Path, () => (player.X, player.Y), (x, y) => (player.X, player.Y) = (x, y), facing => player.Direction = facing, player.Level == Self.Level ? (x, y, _) => TileType(Ahead(player, x, y)) == 11 : null, player.Level == Self.Level ? (x, y, _) => Ahead(player, x, y) is var (across, down) && Blocked(across, down) : null, step => player.Gani = NumberedAnimations.Names[step]);
+    }
+
+    private (double X, double Y) Ahead(OnlinePlayer player, double x, double y)
+    {
+        (double across, double down) = (player.Direction & 3) switch { 0 => (1.5, 0.0), 1 => (0.0, 1.5), 2 => (1.5, 3.0), _ => (3.0, 1.5) };
+        return (x + across, y + down);
+    }
+
+    private int TileType((double X, double Y) point)
+    {
+        (int column, int row) = ((int)Math.Floor(point.X), (int)Math.Floor(point.Y));
+        return column >= 0 && row >= 0 && column < Board.Size && row < Board.Size ? TileKinds.TypeOf(Tiles[row * Board.Size + column]) : -1;
     }
 
     private void MoveNpc(byte[] body)
@@ -1948,20 +2466,31 @@ public sealed partial class OnlineWorld
 
     /// <summary>The level names of the big map last entered, row after row, and its width.</summary>
     public string[] MapNames { get; set; } = Array.Empty<string>();
+
+    /// <summary>Whether the big map has a HEIGHTMAP block, which lets packet 185 change ground heights (+0x91, set at 0x58392E).</summary>
+    public bool MapHeights { get; private set; }
+
+    /// <summary>Set when packet 185 moved a height by a sixteenth or more (0x54CC6E).</summary>
+    public bool HeightsChanged { get; set; }
+
+    /// <summary>The nine by nine ground heights each big map level was given by packet 185, row by row (level +0x50, 0x54CA40).</summary>
+    public Dictionary<string, double[]> LevelHeights { get; } = new(StringComparer.OrdinalIgnoreCase);
     public int MapWidth { get; set; }
 
-    /// <summary>The nicknames within twenty pixels of a point on the map picture, ten at most and then "..." (original 0x51B8DC, shown after Alt+3).</summary>
-    public string MapNamesAt(double x, double y, int width, int height)
-    {
-        if (!OnBigMap || MapWidth <= 0 || width <= 0 || height <= 0) return "";
-        int rows = Math.Max(1, MapNames.Length / MapWidth);
-        List<string> near = Others.Values.Where(player => Math.Abs((int)(width * (player.GridX * 64 + player.X) / (MapWidth * 64.0)) - x) + Math.Abs((int)(height * (player.GridY * 64 + player.Y) / (rows * 64.0)) - y) < 20).Select(player => player.Nickname).ToList();
-        return string.Join("\n", near.Count > 10 ? near.Take(10).Append("...") : near);
-    }
     public bool OnBigMap { get; set; }
+    /// <summary>Whether the player has the big map open, told by the view.</summary>
+    public bool MapOpen { get; set; }
+    /// <summary>The picture a script gave the tiles the palette of, or nothing.</summary>
+    public string BackPalette { get; private set; } = "";
 
     /// <summary>Whether this offline level is a part of a terrain map, which animation scripts read as isonmap.</summary>
     public bool OnTerrainMap { get; set; }
+
+    /// <summary>Whether the big map lists the current level (player flag +0x158 clear).</summary>
+    public bool LevelListed => OnMap(LevelName) >= 0;
+
+    /// <summary>Whether the big map lists the named level (another player's +0x158 clear, 0x566AF4); a player on a .gmap is listed when it is the one held (0x566A5C).</summary>
+    public bool Listed(string level) => level.EndsWith(".gmap", StringComparison.OrdinalIgnoreCase) ? level.Equals(BigMap, StringComparison.OrdinalIgnoreCase) : OnMap(level) >= 0;
 
     private int OnMap(string level) => MapWidth > 0 ? Array.FindIndex(MapNames, name => name.Equals(level.Trim(), StringComparison.OrdinalIgnoreCase)) : -1;
 
@@ -1980,9 +2509,18 @@ public sealed partial class OnlineWorld
         for (int side = 0; side < 3; side++) (steps.SideBlocked[side], steps.MiddleBlocked[side]) = (steps.NeighbourLoaded[3 + side], steps.NeighbourLoaded[side * 3 + 1]);
     }
 
+    private string _bigMapFile = "";
+
+    /// <summary>Reads the big map again when a new copy of its file arrives (original 0x51EDFF, 0x583224).</summary>
+    public void Renewed(string file)
+    {
+        if (OnBigMap && WireValues.FileName(file) == WireValues.FileName(_bigMapFile)) BigMap = _bigMapFile;
+    }
+
     /// <summary>Enters the level at the warp's cell once the big map's lines can be read; the cell is kept within the map (original 0x54A9CB).</summary>
     public bool EnterBigMap(IReadOnlyList<string>? lines)
     {
+        if (lines is not null && _mapArrival is { } entering) (_mapArrival = null, entering).entering();
         if (BigMap is null || lines is null) return false;
         List<string> text = lines.Select(line => line.Trim()).ToList();
         int Number(string word) => text.Find(line => line.StartsWith(word + " ", StringComparison.Ordinal)) is { } found && int.TryParse(found[word.Length..].Trim(), out int value) ? value : 0;
@@ -1991,7 +2529,7 @@ public sealed partial class OnlineWorld
         {
             string[] names = text.GetRange(first, end - first).SelectMany(line => line.Split(',', StringSplitOptions.RemoveEmptyEntries)).Select(name => name.Trim().Trim('"')).ToArray();
             (Self.GridX, Self.GridY) = (Math.Clamp(Self.GridX, 0, width - 1), Math.Clamp(Self.GridY, 0, height - 1));
-            (MapNames, MapWidth, OnBigMap) = (names, width, true);
+            (MapNames, MapWidth, OnBigMap, MapHeights, _bigMapFile) = (names, width, true, text.Contains("HEIGHTMAP"), BigMap);
             if (Self.GridY * width + Self.GridX is var at && at < names.Length && names[at].Length > 0) Self.Level = names[at];
         }
         BigMap = null;
@@ -2001,8 +2539,25 @@ public sealed partial class OnlineWorld
     private void Warp(byte[] body)
     {
         if (body.Length < 3) return;
-        (Self.X, Self.Y) = ((body[0] - Base) / 2.0, (body[1] - Base) / 2.0);
-        (Self.Level, OnBigMap) = (Text(body[2..]), false);
+        _warping = ((body[0] - Base) / 2.0, (body[1] - Base) / 2.0, Text(body[2..]));
+        Respawn = (WireValues.FileName(_warping.Value.Level), _warping.Value.X, _warping.Value.Y, Respawn?.Facing ?? Self.Direction);
+        if (_warping.Value.Level.Equals(LevelName, StringComparison.OrdinalIgnoreCase)) Arrive();
+    }
+
+    private (double X, double Y, string Level)? _warping;
+
+    /// <summary>Keeps the place of a warp the client asked for until its level comes, as 0x54634C keeps it in +0x238, +0x240 and +0x284.</summary>
+    public void Expect(string level, double x, double y) => _warping = (x, y, level);
+
+    private Action? _mapArrival;
+
+    /// <summary>Puts the player at the place a warp named once its level has come (0x548F52 clears the warping flag, 0x52F1C4 places the player).</summary>
+    private void Arrive()
+    {
+        if (_warping is not { } warp) return;
+        (Self.X, Self.Y, Self.Level, OnBigMap, _warping) = (warp.X, warp.Y, warp.Level, false, null);
+        _namedLevel = warp.Level;
+        if (!ServerMode) _mapTarget = warp.Level;
     }
 
     private void Other(byte[] body)
@@ -2011,8 +2566,9 @@ public sealed partial class OnlineWorld
         Reach(4);
         int id = Number(body, 2);
         if (!Others.TryGetValue(id, out OnlinePlayer? player)) Others[id] = player = new OnlinePlayer { Id = id };
-        string before = player.Gani;
-        Properties(player, body[2..]);
+        (string before, bool hidden) = (player.Gani, (player.Status & 2) != 0);
+        Properties(player, body[2..], Carrier, SpecialWorld, level => level.Equals(LevelName, StringComparison.OrdinalIgnoreCase) && Sparring);
+        if (hidden && (player.Status & 2) == 0 && !SpecialWorld && player.Carried == 0x105 && (player.Level.Length == 0 || player.Level == LevelName)) { AddLeaps(0, player.X + 0.5, player.Y + 1.0); Heard.Enqueue(LevelSteps.EffectSound(0, player.X + 0.5, player.Y + 1.0)); }
         if (!player.Left && player.Account.Length > 0 && MutedAccounts.Contains(player.Account)) Mute(player, true);
         if (player.Left) Others.Remove(id);
         else if (player.Gani != before && player.Gani.Split(',')[0] == "sword") StruckBy(player);
@@ -2020,7 +2576,7 @@ public sealed partial class OnlineWorld
 
     private void StruckBy(OnlinePlayer other)
     {
-        if (!NoKilling && other.SwordPower > 0 && (other.Level.Length == 0 || other.Level == LevelName) && FacingReach.Test(false, 0, 9, other.Direction, Self.X, Self.Y, other.X, other.Y) is { } away)
+        if (!NoKilling && !Ghost && other.SwordPower > 0 && (other.Level.Length == 0 || other.Level == LevelName) && FacingReach.Test(false, 0, 9, other.Direction, Self.X, Self.Y, other.X, other.Y) is { } away)
             Hurt(other.SwordPower / 2.0, away.X, away.Y);
     }
 
@@ -2030,13 +2586,27 @@ public sealed partial class OnlineWorld
         double power = Math.Min((body[2] - 32) / 2.0, 1.0), awayX = Self.X + 1.5 - (body[3] - 32) / 2.0, awayY = Self.Y + 2.0 - (body[4] - 32) / 2.0, dx = sender.X - Self.X, dy = sender.Y - Self.Y;
         if (body.Length >= 8 || dx * dx + dy * dy > 100.0 || Math.Abs(awayX) >= 2.0 || Math.Abs(awayY) >= 2.0) return;
         Hurt(power, awayX, awayY);
+        KilledBy(sender);
     }
 
     private void HurtByPlayer(byte[] body)
     {
         if (NoKilling || body.Length < 5 || !Others.TryGetValue(Number(body, 2), out OnlinePlayer? attacker)) return;
         double awayX = (body[2] - 0x60) / 16.0, awayY = (body[3] - 0x60) / 16.0, dx = attacker.X - Self.X, dy = attacker.Y - Self.Y;
-        if (dx * dx + dy * dy <= 100.0) Hurt(Math.Min(1.0, (body[4] - Base) / 2.0), awayX, awayY);
+        if (dx * dx + dy * dy > 100.0) return;
+        Hurt(Math.Min(1.0, (body[4] - Base) / 2.0), awayX, awayY);
+        KilledBy(attacker);
+    }
+
+    /// <summary>Tells the server the numbered player killed this one when the hearts are gone (original 0x5487AC).</summary>
+    public void ReportKiller(int id)
+    {
+        if (Others.TryGetValue(id, out OnlinePlayer? killer)) KilledBy(killer);
+    }
+
+    private void KilledBy(OnlinePlayer killer)
+    {
+        if (Self.HalfHearts <= 0) FlagReports.Enqueue((14, new string(new[] { (char)(32 + (killer.Id >> 7)), (char)(32 + (killer.Id & 0x7F)) })));
     }
 
     /// <summary>Whether the "Ignore toalls" option is set, so lines said to all are dropped (original 0x549721).</summary>
@@ -2052,8 +2622,10 @@ public sealed partial class OnlineWorld
         if (player.Said.Count > 50) player.Said.RemoveAt(0);
     }
 
-    /// <summary>The player properties of a packet: each a code and its value, whose shape the code decides; reading stops at a code that is not known.</summary>
-    public static void Properties(OnlinePlayer player, byte[] body)
+    private ICarrier? Carrier(int number) => number == Self.Id ? Self : Others.TryGetValue(number, out OnlinePlayer? player) ? player : Npcs.GetValueOrDefault(number);
+
+    /// <summary>The player properties of a packet: each a code and its value, whose shape the code decides; reading stops at a code that is not known. A carrier is looked up through find.</summary>
+    public static void Properties(OnlinePlayer player, byte[] body, Func<int, ICarrier?>? find = null, bool special = false, Func<string, bool>? sparring = null)
     {
         int at = 0;
         int Next() => at < body.Length ? body[at++] - Base : 0;
@@ -2074,13 +2646,14 @@ public sealed partial class OnlineWorld
                 case 17: player.Direction = Next() & 3; break;
                 case 18: player.Status = Next(); (player.Male, player.CanSpin) = ((player.Status & 4) != 0, (player.Status & 0x40) != 0); break;
                 case 1: player.MaxHearts = Next(); break;
-                case 2: player.HalfHearts = Next(); break;
+                case 2: { int health = Next(); if (health != player.HalfHearts && !special && health > 0) player.HealthTicks = 60; player.HalfHearts = health; break; }
                 case 3: player.Rupees = Next() << 14 | Next() << 7 | Next(); break;
                 case 4: player.Arrows = Next(); break;
                 case 5: player.Bombs = Next(); break;
                 case 6: player.Glove = Next(); break;
                 case 19: player.Carried = CarriedSprite(Next()); break;
-                case 7: case 22: case 33: Next(); break;
+                case 7: case 22: Next(); break;
+                case 33: { int bits = Next(); (player.HomeCellOnly, player.Unheard) = ((bits & 2) != 0, (bits & 8) != 0); break; }
                 case 26: player.MagicPoints = Next(); break;
                 case 32: player.Alignment = Next(); break;
                 case 36: { int high = Next(), middle = Next() & 127, low = Next() & 127; player.Rate((high << 5) + (middle >> 2), ((middle & 3) << 7) + low); break; }
@@ -2089,12 +2662,13 @@ public sealed partial class OnlineWorld
                 case 9: { int power = Next(); player.ShieldPower = power >= 10 ? power - 10 : power; if (power >= 10) player.Shield = Lead(); else if (power is >= 1 and <= 3) player.Shield = $"shield{power}.png"; break; }
                 case 10: player.Gani = Lead(); break;
                 case 11: { int length = Next() - 100; player.Head = length > 0 ? Str(length) : ""; break; }
-                case 12: player.Chat = Lead(); player.ChatTicks = player.Chat.Length > 0 ? 61 : 0; break;
+                case 12: { string said = Lead(); if (said.Length > 0) (player.Chat, player.ChatTicks, player.ChatLeast) = (said, 61, 60); else if (player.ChatLeast <= 0) player.Chat = ""; else player.ChatTicks = player.ChatLeast; break; }
                 case 13: player.Colors = new[] { Next(), Next(), Next(), Next(), Next() }; break;
-                case 14: case 25: at += 2; break;
-                case 15: player.X = Next() / 2.0; break;
-                case 16: player.Y = Next() / 2.0; break;
-                case 20: player.Level = Lead(); break;
+                case 14: player.LevelIcon = Next() << 7 | Next(); break;
+                case 25: at += 2; break;
+                case 15: (player.X, player.Status) = (Next() / 2.0, player.Status & ~8); break;
+                case 16: (player.Y, player.Status) = (Next() / 2.0, player.Status & ~8); break;
+                case 20: player.Level = Lead(); if (sparring?.Invoke(player.Level) == true) player.RatingTicks = 60; break;
                 case 21: player.Horse = Lead() is var coat && coat.Length > 0 && Path.GetExtension(coat).Length == 0 ? coat + ".gif" : coat; break;
                 case 23: if (Next() > 0) at += 4; break;
                 case 30: at += 5; break;
@@ -2102,7 +2676,7 @@ public sealed partial class OnlineWorld
                 case 35: player.Body = Lead(); break;
                 case (>= 37 and <= 41) or (>= 46 and <= 49) or (>= 54 and <= 74): player.Attributes[id <= 41 ? id - 37 : id <= 49 ? id - 41 : id - 45] = Lead(); break;
                 case 52: Lead(); break;
-                case 42: at += 4; break;
+                case 42: { int flag = Next(), number = (Next() << 14) + (Next() << 7) + Next(); if (number <= 0) { player.CarriedBy = 0; player.Carrier?.Riders.Remove(player); (player.Carrier, player.RememberedCarrier) = (null, -1); } else if (flag == 0) { player.CarriedBy = number; if (find?.Invoke(number) is { } carrier && carrier != player && carrier != player.Carrier) { player.Carrier?.Riders.Remove(player); (player.GridX, player.GridY, player.Carrier, player.CarryOffset) = (carrier is OnlinePlayer riding ? riding.GridX : carrier is OnlineNpc { Column: { } column } ? column : player.GridX, carrier is OnlinePlayer under ? under.GridY : carrier is OnlineNpc { Row: { } row } ? row : player.GridY, carrier, (player.X - carrier.X, player.Y - carrier.Y)); if (!carrier.Riders.Contains(player)) carrier.Riders.Add(player); } if (player.Carrier is null) player.RememberedCarrier = number; } break; }
                 case 43: player.GridX = Next(); break;
                 case 44: player.GridY = Next(); break;
                 case 45: Next(); break;
@@ -2980,42 +3554,86 @@ public sealed class NpcScriptHost
     private readonly HashSet<string> events = new();
     private readonly ScriptVariables mine = new(), level = new();
 
+    /// <summary>The object's own "this." variables, which the debugger lists (original +0x208).</summary>
+    public IReadOnlyCollection<ScriptCell> Own => mine.All;
+
     /// <summary>The ten numbers save[0] to save[9] of the object (properties 23 to 32).</summary>
     public double[] Saves { get; } = new double[10];
 
     /// <summary>The object's own hearts (in halves), money, ammunition and equipment powers (properties 4 to 11).</summary>
-    public int HalfHearts, Rupees, Darts, Bombs, GlovePower, SwordPower, ShieldPower;
+    public int HalfHearts, Rupees, Darts, Bombs, GlovePower, SwordPower, ShieldPower, BombPower;
 
     /// <summary>The object's alignment (property 33).</summary>
     public int Alignment;
 
     private static int Slot(ScriptNode node) => ScriptMath.Round(ScriptValues.Value(node.Parts[1])) is var at and >= 0 and < 10 ? at : -1;
     private ScriptInterpreter? run;
+    private ScriptScope? _scope;
+    private Action<ScriptOperation>? _install;
+
+    /// <summary>What the debugger shows for a word of the script, evaluated in this object (original 0x55D020); empty for nothing to show.</summary>
+    public string Inspect(string word)
+    {
+        word = word.Trim();
+        if (run is null || _scope is null || word.Length == 0 || word.EndsWith("()", StringComparison.Ordinal) || double.TryParse(word, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _)) return "";
+        if (word.Length >= 4 && word[^4] == '.')
+        {
+            string kind = word[^4..].ToLowerInvariant(), file = word.ToLowerInvariant();
+            if (file.IndexOf("/\\", StringComparison.Ordinal) is var cut and >= 0) file = file[(cut + 2)..];
+            if (kind is ".png" or ".mng" or ".gif") return PictureSize(word) is { } size ? $"image {file} ({size.Width},{size.Height})" : "";
+            if (kind is ".wav" or ".txt") return "";
+        }
+        if (word.Contains('#')) return word + " = " + Expand(word);
+        static string Number(double value) => value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if ((mine.Find(word, false) ?? level.Find(word, false)) is { IsArray: true } array) return word + " = {" + string.Join(",", array.Elements.Select(Number)) + "}";
+        ScriptStatementCompiler probe = new();
+        probe.Expressions.LevelVariables = true;
+        probe.Compile("if ((" + word + ")+0) {\u00A7}");
+        if (probe.Statements.Count == 0) return word + " = ";
+        _ = new ScriptInterpreter(probe, _scope, new Dictionary<int, Action<ScriptStatement>>(), Functions);
+        foreach (ScriptOperation operation in probe.Expressions.Operations) _install!(operation);
+        double value = ScriptValues.Value(probe.Statements[0].Expressions[0]);
+        bool set = value == 0 && (word.StartsWith("this.", StringComparison.Ordinal) ? _scope.ThisFlag(word[5..]) : _scope.PlayerFlag(word));
+        return word + " = " + (set ? " true" : Number(value) + (value == 1 ? " (true)" : value == 0 ? " (false)" : ""));
+    }
+    private (string Event, List<string> Parameters)? _waiting;
+    public ScriptDebugger Debugger { get; set; } = ScriptDebugger.Shared;
+    public string Compiled => run?.Source ?? "";
 
     /// <summary>The state the script's commands write.</summary>
     public ScriptNpc Npc { get; } = new();
 
     /// <summary>Compiles the text (section signs are line breaks); false when it has nothing to run.</summary>
+    /// <summary>The events the compiled script names, one bit each in the order of the compiler's event list.</summary>
+    public int UsedEvents { get; private set; }
+
     public bool Compile(string script)
     {
+        if (run is not null && Debugger.Held == run) Debugger.Run();
+        _waiting = null;
         run = null;
         if (script.Trim().Length == 0) return false;
         SetObject[] objects = TileObjects.ToArray();
         ScriptStatementCompiler compiled = new() { ObjectNames = objects.Select(item => item.Name).ToArray() };
         compiled.Expressions.LevelVariables = true;
         compiled.Compile(script.Replace("\r", "").Replace('\n', '\u00A7'));
+        UsedEvents = compiled.Expressions.Flags;
         ScriptScope scope = new() { ThisVariable = mine.Find, LevelVariable = level.Find, ThisFlag = name => events.Contains(name) || Flags.Contains(name), PlayerFlag = name => events.Contains(name) || Flags.Contains(name) || Says(name) };
         Dictionary<int, Action<ScriptStatement>> runners = new();
-        run = new ScriptInterpreter(compiled, scope, runners, Functions);
+        _scope = scope;
+        run = new ScriptInterpreter(compiled, scope, runners, Functions) { Debugger = Debugger, Source = ScriptDebugger.Key(script), Owner = this };
         runners[0x4ED50C] = statement =>
         {
             if ((int)statement.Value is var at && at >= 0 && at < objects.Length) Stamp(objects[at], Whole(statement, 0), Whole(statement, 1));
         };
-        foreach (ScriptOperation operation in compiled.Expressions.Operations)
+        foreach (ScriptOperation operation in compiled.Expressions.Operations) Install(operation);
+        _install = Install;
+        void Install(ScriptOperation operation)
+        {
             switch (operation.Name)
             {
-                case "x": (operation.Evaluate, operation.Assign) = (_ => X.Get(), (_, value) => X.Set(ScriptValues.Value(value))); break;
-                case "y": (operation.Evaluate, operation.Assign) = (_ => Y.Get(), (_, value) => Y.Set(ScriptValues.Value(value))); break;
+                case "x": (operation.Evaluate, operation.Assign) = (_ => X.Get() + CornerOffset().X, (_, value) => X.Set(ScriptValues.Value(value) - CornerOffset().X)); break;
+                case "y": (operation.Evaluate, operation.Assign) = (_ => Y.Get() + CornerOffset().Y, (_, value) => Y.Set(ScriptValues.Value(value) - CornerOffset().Y)); break;
                 case "playerrupees":
                     operation.Evaluate = _ => Stats.Rupees;
                     operation.Assign = (_, value) =>
@@ -3026,12 +3644,19 @@ public sealed class NpcScriptHost
                         Changed(3);
                     };
                     break;
-                case "playerhearts":
+                case "playerhearts" or "playerhp":
                     operation.Evaluate = _ => Stats.HalfHearts / 2.0;
                     operation.Assign = (_, value) =>
                     {
-                        Stats.HalfHearts = Math.Clamp((int)Math.Round(ScriptValues.Value(value) * 2), 0, Math.Max(0, Stats.MaxHearts * 2));
+                        if (SpecialWorld() || AwaitingLevel()) return;
+                        double wanted = Math.Min(ScriptValues.Value(value), Math.Max(0, Stats.MaxHearts));
+                        if ((Swimming() || PausedNow() && !Sparring()) && wanted * 2 < Stats.HalfHearts) return;
+                        if (Stats.Alignment < 40 && wanted * 2 > Stats.HalfHearts) return;
+                        if (wanted * 2 < Stats.HalfHearts) { HidePlayer(0); Unpause(); }
+                        Stats.HalfHearts = Math.Max(0, (int)Math.Round(wanted * 2));
+                        if (wanted <= 0) Dying();
                         Changed(2);
+                        ClearWeaponImages();
                     };
                     break;
                 case "playerdarts":
@@ -3047,24 +3672,28 @@ public sealed class NpcScriptHost
                 case "players" when operation.Evaluator is 0x4F4778 or 0x4F4C1C or 0x4F4C70 or 0x4F488C:
                 {
                     int field = operation.Evaluator;
-                    operation.Evaluate = node => PlayerOf(ScriptMath.Round(ScriptValues.Value(node.Parts[0]))) is { } asked ? field switch { 0x4F4778 => NumberedAnimations.Sprite(asked.Gani, asked == Stats ? PlayerStep() : 0), _ when asked != Stats => 0, 0x4F4C1C => RideNumber(), 0x4F4C70 => Riding() ? 1 : 0, _ => PlayerStep() } : 0;
+                    operation.Evaluate = node => PlayerOf(ScriptMath.Round(ScriptValues.Value(node.Parts[0]))) is { } asked ? field switch { 0x4F4778 => asked == Stats ? OwnSprite() : SpecialWorld() ? 0 : NumberedAnimations.Sprite(asked.Gani, asked.Step), 0x4F488C when asked != Stats => asked.Step, _ when asked != Stats => 0, 0x4F4C1C => RideNumber(), 0x4F4C70 => Riding() ? 1 : 0, _ => PlayerStep() } : 0;
                     break;
                 }
-                case "playerpaused": operation.Evaluate = _ => PausedNow() ? 1 : 0; break;
+                case "nwhour": operation.Evaluate = _ => 14; break;
+                case "nwmin": operation.Evaluate = _ => 0; break;
+                case "nwtime": operation.Evaluate = _ => 14 * 60; break;
+                case "playerpaused": operation.Evaluate = _ => PausedNow() && !Sparring() ? 1 : 0; break;
                 case "getz": operation.Evaluate = node => Height(ScriptValues.Value(node.Parts[0]), ScriptValues.Value(node.Parts[1])); break;
-                case "z": operation.Evaluate = _ => Height(X.Get(), Y.Get()); break;
-                case "playerz": operation.Evaluate = _ => Height(Player().X, Player().Y); break;
-                case "npcs" when operation.Evaluator is 0x4F6FE0: operation.Evaluate = node => ThingAt(ScriptMath.Round(ScriptValues.Value(node.Parts[0]))) is { } there ? Height(there.X, there.Y) : 0; break;
+                case "z": (operation.Evaluate, operation.Assign) = (_ => GuardedCalls.StandingHeight(null, KeptHeight is not null, false, KeptHeight ?? 0, () => Height(X.Get() + CornerOffset().X, Y.Get() + CornerOffset().Y)), (_, value) => KeptHeight = ScriptValues.Value(value) is var z && z is >= -50 and <= 170 ? z : null); break;
+                case "playerz": (operation.Evaluate, operation.Assign) = (_ => GuardedCalls.StandingHeight(null, Stats.KeptHeight is not null, false, Stats.KeptHeight ?? 0, () => Height(PlayerAt(0)?.X ?? Player().X, PlayerAt(0)?.Y ?? Player().Y)), (_, value) => Stats.KeptHeight = ScriptValues.Value(value) is var z && z is >= -50 and <= 170 ? z : null); break;
+                case "npcs" when operation.Evaluator is 0x4F6FE0: (operation.Evaluate, operation.Assign) = (node => ThingAt(ScriptMath.Round(ScriptValues.Value(node.Parts[0]))) is { } there ? GuardedCalls.StandingHeight(null, HostAt(ScriptMath.Round(ScriptValues.Value(node.Parts[0])))?.KeptHeight is not null, false, HostAt(ScriptMath.Round(ScriptValues.Value(node.Parts[0])))?.KeptHeight ?? 0, () => Height(there.X, there.Y)) : 0, (target, value) => { if (HostAt(ScriptMath.Round(ScriptValues.Value(target.Parts[0]))) is { } raised) raised.KeptHeight = ScriptValues.Value(value) is var z && z is >= -50 and <= 170 ? z : null; }); break;
                 case "players" when operation.Evaluator is 0x4F4844: operation.Evaluate = node => PlayerAt(ScriptMath.Round(ScriptValues.Value(node.Parts[0]))) is { } there ? Height(there.X, there.Y) : 0; break;
                 case "playeranistep": operation.Evaluate = _ => PlayerStep(); break;
                 case "followsplayer": operation.Evaluate = _ => Follows() ? 1 : 0; break;
                 case "playerattachtype": operation.Evaluate = _ => Riding() ? 1 : 0; break;
-                case "playerdir": operation.Evaluate = _ => Stats.Direction; break;
-                case "playerglovepower": operation.Evaluate = _ => Stats.Glove; break;
+                case "playerdir": (operation.Evaluate, operation.Assign) = (_ => Stats.Direction, (_, value) => { int way = ScriptMath.Round(ScriptValues.Value(value)); Stats.Direction = way < 0 ? (4 - -way % 4) % 4 : way % 4; }); break;
+                case "playerglovepower": (operation.Evaluate, operation.Assign) = (_ => Stats.Glove, (_, value) => { if (ScriptValues.Value(value) >= 0) Stats.Glove = ScriptMath.Round(ScriptValues.Value(value)); }); break;
                 case "npcs" when operation.Evaluator is 0x4F685C or 0x4F68C4:
                 {
                     bool down = operation.Evaluator == 0x4F68C4;
                     operation.Evaluate = node => ThingAt(ScriptMath.Round(ScriptValues.Value(node.Parts[0]))) is { } place ? down ? place.Y : place.X : 0;
+                    operation.Assign = (target, value) => { if (HostAt(ScriptMath.Round(ScriptValues.Value(target.Parts[0]))) is not { } moved) return; if (ScriptValues.Value(value) is var spot && (OnAMap() || spot is >= 0 and < 64)) (down ? moved.Y : moved.X).Set(spot - (down ? moved.CornerOffset().Y : moved.CornerOffset().X)); moved._moves.Clear(); moved.Unfollow(); };
                     break;
                 }
                 case "imgwidth" or "imgheight":
@@ -3084,6 +3713,22 @@ public sealed class NpcScriptHost
                 {
                     int evaluator = operation.Evaluator;
                     operation.Evaluate = node => ComputerAt(ScriptMath.Round(ScriptValues.Value(node.Parts[0]))) is { } found ? evaluator switch { 0x4F657C => found.X, 0x4F65E8 => found.Y, 0x4F6654 => found.Kind, 0x4F66BC => found.Direction, 0x4F6724 => found.NextDirection, 0x4F678C => found.Power, _ => found.State } : 0;
+                    operation.Assign = (target, value) =>
+                    {
+                        if (ComputerAt(ScriptMath.Round(ScriptValues.Value(target.Parts[0]))) is not { } found) return;
+                        double wanted = ScriptValues.Value(value);
+                        int whole = ScriptMath.Round(wanted);
+                        switch (evaluator)
+                        {
+                            case 0x4F657C: if (wanted is >= 0 and < 64) found.SetX(wanted); break;
+                            case 0x4F65E8: if (wanted is >= 0 and < 64) found.SetY(wanted); break;
+                            case 0x4F6654: if (wanted is >= 0 and < 10) found.Kind = whole; break;
+                            case 0x4F66BC: if (wanted is >= 0 and < 4) found.Direction = whole; break;
+                            case 0x4F6724: if (wanted is >= 0 and < 4) found.NextDirection = whole; break;
+                            case 0x4F678C: if (wanted >= 1) found.Power = whole; break;
+                            default: if (wanted is >= 0 and < 10) found.State = whole; break;
+                        }
+                    };
                     break;
                 }
                 case "signs" when operation.Evaluator is 0x4F5850 or 0x4F58B8:
@@ -3109,12 +3754,19 @@ public sealed class NpcScriptHost
                 }
                 case "gravity": (operation.Evaluate, operation.Assign) = (_ => Gravity.Value, (_, value) => Gravity.Value = ScriptValues.Value(value)); break;
                 case "playerhurted": operation.Evaluate = _ => Reeling() ? 1 : 0; break;
-                case "playerheadset": operation.Evaluate = _ => HeadNumber(Worn('3')); break;
+                case "playerheadset": (operation.Evaluate, operation.Assign) = (_ => HeadNumber(Worn('3')), (_, value) => { if (ScriptValues.Value(value) is >= 0 and < 100 and var head) Dress(11, "head" + ScriptMath.Round(head).ToString(System.Globalization.CultureInfo.InvariantCulture) + ".png"); }); break;
                 case "carriesnpc": operation.Evaluate = _ => Worn('6').Length > 0 ? 1 : 0; break;
                 case "npcs" when operation.Evaluator is 0x4F6B78 or 0x4F6EA8:
                 {
                     bool timed = operation.Evaluator == 0x4F6B78;
                     operation.Evaluate = node => HostAt(ScriptMath.Round(ScriptValues.Value(node.Parts[0]))) is { } other ? timed ? other._timeout / 20.0 : other.Facing : 0;
+                    operation.Assign = (target, value) =>
+                    {
+                        if (HostAt(ScriptMath.Round(ScriptValues.Value(target.Parts[0]))) is not { } other) return;
+                        double wanted = ScriptValues.Value(value);
+                        if (timed) other._timeout = ScriptMath.Round(Math.Max(0.0, wanted) * 20.0);
+                        else if (wanted is >= 0 and < 4) other.Facing = ScriptMath.Round(wanted);
+                    };
                     break;
                 }
                 case "npcs" when operation.Evaluator == 0x4F6DB8: operation.Evaluate = node => HostAt(ScriptMath.Round(ScriptValues.Value(node.Parts[0])))?.ThingNumber() ?? 0; break;
@@ -3122,17 +3774,44 @@ public sealed class NpcScriptHost
                 {
                     bool across = operation.Evaluator == 0x4F6CF0;
                     operation.Evaluate = node => HostAt(ScriptMath.Round(ScriptValues.Value(node.Parts[0]))) is { } struck ? across ? struck.HurtWay.X : struck.HurtWay.Y : 0;
+                    operation.Assign = (target, value) => { if (HostAt(ScriptMath.Round(ScriptValues.Value(target.Parts[0]))) is { } struck) struck.HurtWay = across ? (Math.Clamp(ScriptValues.Value(value), -1.0, 1.0), struck.HurtWay.Y) : (struck.HurtWay.X, Math.Clamp(ScriptValues.Value(value), -1.0, 1.0)); };
                     break;
                 }
                 case "npcs" when operation.Evaluator is 0x4F6A0C or 0x4F6A68 or 0x4F6AC4 or 0x4F6B20 or 0x4F6BDC or 0x4F6C38 or 0x4F6C94 or 0x4F6F78:
                 {
                     int field = operation.Evaluator;
                     operation.Evaluate = node => HostAt(ScriptMath.Round(ScriptValues.Value(node.Parts[0]))) is { } owner ? field switch { 0x4F6A0C => owner.Rupees, 0x4F6A68 => owner.Darts, 0x4F6AC4 => owner.Bombs, 0x4F6B20 => owner.HalfHearts / 2.0, 0x4F6BDC => owner.GlovePower, 0x4F6C38 => owner.SwordPower, 0x4F6C94 => owner.ShieldPower, _ => owner.Alignment } : 0;
+                    operation.Assign = (target, value) =>
+                    {
+                        if (HostAt(ScriptMath.Round(ScriptValues.Value(target.Parts[0]))) is not { } owner) return;
+                        if (field == 0x4F6B20)
+                        {
+                            int before = owner.HalfHearts, after = Math.Max(0, ScriptMath.Round(ScriptValues.Value(value) * 2.0));
+                            if (SpecialWorld() || after == before) return;
+                            owner.HalfHearts = after;
+                            if (owner.Figure is not { } figure) { owner.Counter = (5, after / 2.0, 20); return; }
+                            if (after < before) owner.PlaySoundAt(figure.Male ? "lift.wav" : "lift2.wav", owner.X.Get() + 1.5, owner.Y.Get() + 2.0);
+                            if (after > 0) (figure.HeartTicks, figure.HalfHearts) = (60, after);
+                            return;
+                        }
+                        int count = Math.Max(0, ScriptMath.Round(ScriptValues.Value(value)));
+                        switch (field)
+                        {
+                            case 0x4F6A0C: owner.Rupees = count; break;
+                            case 0x4F6A68: owner.Darts = count; break;
+                            case 0x4F6AC4: owner.Bombs = count; break;
+                            case 0x4F6BDC: owner.GlovePower = count; break;
+                            case 0x4F6C38: owner.SwordPower = count; break;
+                            case 0x4F6C94: owner.ShieldPower = count; break;
+                            default: owner.Alignment = ScriptMath.Round(Math.Clamp(ScriptValues.Value(value), 0.0, 100.0)); break;
+                        }
+                    };
                     break;
                 }
-                case "npcs" when operation.Evaluator == 0x4F6F10: operation.Evaluate = node => HostAt(ScriptMath.Round(ScriptValues.Value(node.Parts[0])))?.SpriteNumber() ?? 0; break;
-                case "sprite" when operation.Evaluator == 0x4F6F10: operation.Evaluate = _ => SpriteNumber(); break;
-                case "npcs" when operation.Evaluator == 0x4F6E14: operation.Evaluate = node => HostAt(ScriptMath.Round(ScriptValues.Value(node.Parts[0]))) is { } kept && Slot(node) is >= 0 and var slot ? kept.Saves[slot] : 0; break;
+                case "npcs" when operation.Evaluator == 0x4F7038: operation.Evaluate = node => HostAt(ScriptMath.Round(ScriptValues.Value(node.Parts[0])))?.Figure?.Step ?? 0; break;
+                case "npcs" when operation.Evaluator == 0x4F6F10: operation.Evaluate = node => SpecialWorld() ? 0 : HostAt(ScriptMath.Round(ScriptValues.Value(node.Parts[0])))?.SpriteNumber() ?? 0; operation.Assign = (target, value) => HostAt(ScriptMath.Round(ScriptValues.Value(target.Parts[0])))?.SetSprite(ScriptValues.Value(value)); break;
+                case "sprite" when operation.Evaluator == 0x4F6F10: (operation.Evaluate, operation.Assign) = (_ => SpriteNumber(), (_, value) => SetSprite(ScriptValues.Value(value))); break;
+                case "npcs" when operation.Evaluator == 0x4F6E14: (operation.Evaluate, operation.Assign) = (node => HostAt(ScriptMath.Round(ScriptValues.Value(node.Parts[0]))) is { } kept && Slot(node) is >= 0 and var slot ? kept.Saves[slot] : 0, (target, value) => { if (HostAt(ScriptMath.Round(ScriptValues.Value(target.Parts[0]))) is { } kept && Slot(target) is >= 0 and var slot) kept.Saves[slot] = ScriptValues.Value(value); }); break;
                 case "testbomb" or "testitem":
                 {
                     bool bombs = operation.Name == "testbomb";
@@ -3158,7 +3837,7 @@ public sealed class NpcScriptHost
                     break;
                 }
                 case "waterheight": (operation.Evaluate, operation.Assign) = (_ => WaterLevel(), (_, value) => Flood(ScriptValues.Value(value))); break;
-                case "playersprite": (operation.Evaluate, operation.Assign) = (_ => NumberedAnimations.Sprite(Stats.Gani, PlayerStep()), (_, value) => PlayerSprite = ScriptMath.Round(ScriptValues.Value(value))); break;
+                case "playersprite": (operation.Evaluate, operation.Assign) = (_ => OwnSprite(), (_, value) => PlayerSprite = ScriptMath.Round(ScriptValues.Value(value))); break;
                 case "testhorse": operation.Evaluate = node => HorseUnder(ScriptValues.Value(node.Parts[0]), ScriptValues.Value(node.Parts[1])); break;
                 case "hurtdx": operation.Evaluate = _ => HurtWay.X; break;
                 case "hurtdy": operation.Evaluate = _ => HurtWay.Y; break;
@@ -3209,10 +3888,11 @@ public sealed class NpcScriptHost
                     operation.Evaluate = _ => PeltedBy == thrown ? 1 : 0;
                     break;
                 case "testsign": operation.Evaluate = node => SignUnder(ScriptValues.Value(node.Parts[0]), ScriptValues.Value(node.Parts[1])); break;
-                case "testcompu": operation.Evaluate = node => ComputerUnder(ScriptValues.Value(node.Parts[0]), ScriptValues.Value(node.Parts[1])); break;
+                case "testcompu": operation.Evaluate = node => SpecialWorld() ? -1 : ComputerUnder(ScriptValues.Value(node.Parts[0]), ScriptValues.Value(node.Parts[1])); break;
                 case "onwater": operation.Evaluate = node => WaterAt(ScriptValues.Value(node.Parts[0]), ScriptValues.Value(node.Parts[1])) ? 1 : 0; break;
                 case "nopkzone": operation.Evaluate = _ => Peaceful() ? 1 : 0; break;
-                case "playerfreezetime": operation.Evaluate = _ => FreezeTicks() < 0 ? -1 : FreezeTicks() / 20.0; break;
+                case "issparringzone": operation.Evaluate = _ => Sparring() ? 1 : 0; break;
+                case "playerfreezetime": (operation.Evaluate, operation.Assign) = (_ => FreezeTicks() < 0 ? -1 : FreezeTicks() / 20.0, (_, value) => { if (!SpecialWorld()) Freeze(ScriptMath.Round(Math.Clamp(ScriptValues.Value(value), 0.0, 30.0) * 20.0)); }); break;
                 case "playersays2": operation.Evaluate = node => node.Parts[1] is { } word && ScriptMath.Round(ScriptValues.Value(node.Parts[0])) is var number && HasWord((number == 0 ? Spoken : PlayerOf(number)?.Chat ?? "").Trim().ToLowerInvariant(), Spelled(word).Trim().ToLowerInvariant()) ? 1 : 0; break;
                 case "musiclen" or "musicpos":
                 {
@@ -3222,12 +3902,12 @@ public sealed class NpcScriptHost
                 }
                 case "playersaysnumber": operation.Evaluate = _ => double.TryParse(Spoken.Split(' ', '$', '&', '!', '?', '.', ',', ';', '\u20AC')[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double said) ? said : 0; break;
                 case "canspin": operation.Evaluate = _ => Spins() ? 1 : 0; break;
-                case "lighteffectsenabled": operation.Evaluate = _ => 1; break;
+                case "lighteffectsenabled": operation.Evaluate = _ => OnlineWorld.LightsEnabled() ? 1 : 0; break;
                 case "wasshooted": operation.Evaluate = _ => ShotBy != 0 ? 1 : 0; break;
                 case "shotbyplayer": operation.Evaluate = _ => ShotBy == 1 ? 1 : 0; break;
                 case "shotbybaddy": operation.Evaluate = _ => ShotBy == 2 ? 1 : 0; break;
                 case "textheight": operation.Evaluate = node => ScriptMath.Round(ScriptValues.Value(node.Parts[0]) * 24); break;
-                case "textwidth": operation.Evaluate = node => Math.Round(MeasureText(Spelled(node.Parts[1]).Trim() + "@" + Spelled(node.Parts[2]).Trim() + "@" + Spelled(node.Parts[3]).Trim(), ScriptValues.Value(node.Parts[0]) * 24)); break;
+                case "textwidth": operation.Evaluate = node => Math.Round(MeasureText(Spelled(node.Parts[1]).Trim() + "@" + Spelled(node.Parts[2]).Trim() + "@" + Spelled(node.Parts[3]).Trim(), ScriptMath.Round(ScriptValues.Value(node.Parts[0]) * 24))); break;
                 case "screenx": operation.Evaluate = node => Math.Round(ScriptValues.Value(node.Parts[0]) * 16 - CameraCorner().X); break;
                 case "screeny": operation.Evaluate = node => Math.Round(ScriptValues.Value(node.Parts[1]) * 16 - CameraCorner().Y); break;
                 case "worldx": operation.Evaluate = node => (ScriptValues.Value(node.Parts[0]) + CameraCorner().X) / 16; break;
@@ -3243,21 +3923,23 @@ public sealed class NpcScriptHost
                 case "onmapx": operation.Evaluate = node => MapPlace(Spelled(node.Parts[0])).X; break;
                 case "onmapy": operation.Evaluate = node => MapPlace(Spelled(node.Parts[0])).Y; break;
                 case "groundheights": (operation.Evaluate, operation.Assign) = (node => ScriptMath.Round(ScriptValues.Value(node.Parts[0])) is >= 0 and < 7 and var at ? GroundHeights[at] : 0, (node, value) => { if (ScriptMath.Round(ScriptValues.Value(node.Parts[0])) is >= 0 and < 7 and var at) GroundHeights[at] = ScriptValues.Value(value); }); break;
-                case "isonmap": operation.Evaluate = _ => OnAMap() ? 1 : 0; break;
+                case "isonmap": operation.Evaluate = _ => LevelOnMap() ? 1 : 0; break;
                 case "nwday" or "nwweek" or "nwweekday" or "nwmonth": operation.Evaluate = _ => 1; break;
                 case "testnpc": operation.Evaluate = node => ThingUnder(ScriptValues.Value(node.Parts[0]), ScriptValues.Value(node.Parts[1])); break;
                 case "exp": operation.Evaluate = node => Math.Exp(ScriptValues.Value(node.Parts[0])); break;
                 case "log": operation.Evaluate = node => Math.Log(ScriptValues.Value(node.Parts[1])) / Math.Log(ScriptValues.Value(node.Parts[0])) is var made && double.IsFinite(made) ? made : 0; break;
                 case "aindexof": operation.Evaluate = node => node.Parts[1] is { } set ? ScriptCell.IndexOf(scope.Find(set, false) is { IsArray: true } held ? held.Elements : set.Items?.Select(ScriptValues.Value) ?? new[] { ScriptValues.Value(set) }, ScriptValues.Value(node.Parts[0])) : -1; break;
-                case "playerhp" or "playerhearts": operation.Evaluate = _ => Stats.HalfHearts / 2.0; break;
+                case "anistep": operation.Evaluate = _ => PlayerStep(); break;
+                case "playermap": operation.Evaluate = _ => MapOpened() ? 1 : 0; break;
+                case "downloadpos": operation.Evaluate = _ => Downloaded(); break;
                 case "save":
                     operation.Evaluate = node => Slot(node) is >= 0 and var at ? Saves[at] : 0;
                     operation.Assign = (target, value) => { if (Slot(target) is >= 0 and var at) Saves[at] = ScriptValues.Value(value); };
                     break;
                 case "playerswordpower": operation.Evaluate = _ => Stats.SwordPower; break;
                 case "playershieldpower": operation.Evaluate = _ => Stats.ShieldPower; break;
-                case "playermp": operation.Evaluate = _ => Stats.MagicPoints; break;
-                case "playerap": operation.Evaluate = _ => Stats.Alignment; break;
+                case "playermp": (operation.Evaluate, operation.Assign) = (_ => Stats.MagicPoints, (_, value) => Stats.MagicPoints = ScriptMath.Round(Math.Clamp(ScriptValues.Value(value), 0.0, 100.0))); break;
+                case "playerap": (operation.Evaluate, operation.Assign) = (_ => Stats.Alignment, (_, value) => (Stats.Alignment, Stats.NameTicks) = (ScriptMath.Round(Math.Clamp(ScriptValues.Value(value), 0.0, 100.0)), 60)); break;
                 case "hasweapon": operation.Evaluate = node => HasWeapon(Written(node)) ? 1 : 0; break;
                 case "strequals": operation.Evaluate = node => Texts(Written(node)) is var (first, second) && first == second ? 1 : 0; break;
                 case "startswith": operation.Evaluate = node => Texts(Written(node)) is var (prefix, whole) && whole.StartsWith(prefix, StringComparison.Ordinal) ? 1 : 0; break;
@@ -3269,6 +3951,18 @@ public sealed class NpcScriptHost
                 case "indexof": operation.Evaluate = node => Texts(Written(node)) is var (part, whole) && part.Length > 0 ? whole.IndexOf(part, StringComparison.Ordinal) : -1; break;
                 case "ascii": operation.Evaluate = node => Expand(Written(node)).Trim() is [char first, ..] ? first : 0; break;
                 case "tokenscount": operation.Evaluate = _ => _tokens.Length; break;
+                case "getflagkeys":
+                    operation.Evaluate = node =>
+                    {
+                        string prefix = Expand(Written(node)), start = prefix.ToLowerInvariant();
+                        bool own = start.StartsWith("this.", StringComparison.Ordinal);
+                        start = own ? start[5..] : start;
+                        System.Collections.Generic.List<string> names = (own ? _ownStrings : Strings).Where(pair => pair.Value.Length > 0 && pair.Key.StartsWith("this.", StringComparison.Ordinal) == own && !pair.Key.StartsWith("local.", StringComparison.Ordinal)).Select(pair => own ? pair.Key[5..] : pair.Key).Where(name => name.StartsWith(start, StringComparison.Ordinal)).ToList();
+                        names.Sort(StringComparer.OrdinalIgnoreCase);
+                        (node.Items, node.IsList) = (names.Select(name => WholeNumber.TryRead(name.Length > prefix.Length ? name[prefix.Length..] : "", out int number) && number >= 0 ? new ScriptNode(number.ToString(System.Globalization.CultureInfo.InvariantCulture), null, number) : null).OfType<ScriptNode>().ToList(), true);
+                        return 0;
+                    };
+                    break;
                 case "weaponsenabled": operation.Evaluate = _ => Stats.WeaponsEnabled ? 1 : 0; break;
                 case "isweapon": operation.Evaluate = _ => IsWeapon() ? 1 : 0; break;
                 case "playerswimming": operation.Evaluate = _ => Swimming() ? 1 : 0; break;
@@ -3277,9 +3971,9 @@ public sealed class NpcScriptHost
                 case "selectedsword": (operation.Evaluate, operation.Assign) = (_ => Sword(), (_, value) => Pick(true, ScriptValues.Value(value))); break;
                 case "signscount": operation.Evaluate = _ => Counts().Signs; break;
                 case "weaponscount": operation.Evaluate = _ => Counts().Weapons; break;
-                case "mousex": operation.Evaluate = _ => Mouse().X; break;
+                case "mousex": (operation.Evaluate, operation.Assign) = (_ => Mouse().X, (_, value) => PlaceMouse(ScriptValues.Value(value), Mouse().Y)); break;
                 case "mousewheeldelta": operation.Evaluate = _ => WheelDelta(); break;
-                case "mousey": operation.Evaluate = _ => Mouse().Y; break;
+                case "mousey": (operation.Evaluate, operation.Assign) = (_ => Mouse().Y, (_, value) => PlaceMouse(Mouse().X, ScriptValues.Value(value))); break;
                 case "compuscount": operation.Evaluate = _ => Computers(); break;
                 case "itemscount": operation.Evaluate = _ => Lying().Items; break;
                 case "bombscount": operation.Evaluate = _ => Lying().Bombs; break;
@@ -3311,9 +4005,14 @@ public sealed class NpcScriptHost
                 case "arraylen": operation.Evaluate = node => node.Parts[0] is { } array ? scope.Find(array, false) is { IsArray: true } held ? held.Elements.Count : array.Items?.Count ?? 0 : 0; break;
                 case "sarraylen": operation.Evaluate = node => Listed(Expand(Written(node))).Count; break;
                 case "lindexof": operation.Evaluate = node => Texts(Written(node)) is var (value, list) ? Listed(list).FindIndex(item => string.Equals(item, value, StringComparison.OrdinalIgnoreCase)) : -1; break;
-                case "playerx": operation.Evaluate = _ => Player().X; break;
-                case "playery": operation.Evaluate = _ => Player().Y; break;
+                case "playerx": (operation.Evaluate, operation.Assign) = (_ => PlayerAt(0)?.X ?? Player().X, (_, value) => PlacePlayer(IsWeapon() || OnAMap() ? ScriptValues.Value(value) : Math.Clamp(ScriptValues.Value(value), -1.5, 62.5), double.NaN)); break;
+                case "playery": (operation.Evaluate, operation.Assign) = (_ => PlayerAt(0)?.Y ?? Player().Y, (_, value) => PlacePlayer(double.NaN, IsWeapon() || OnAMap() ? ScriptValues.Value(value) : Math.Clamp(ScriptValues.Value(value), -1.0, 62.0))); break;
             }
+            if (operation.Name != "players" || operation.Assign is not null || PlainPlayerNames.GetValueOrDefault(operation.Evaluator) is not { } plainName) return;
+            ScriptOperation plain = new(plainName, "", plainName, operation.Kind, operation.Evaluator, operation.Parameter);
+            Install(plain);
+            operation.Assign = plain.Assign;
+        }
         foreach (ScriptOperation operation in compiled.Expressions.Operations.Where(operation => operation.Name == "timeout"))
         {
             operation.Evaluate = _ => _timeout / 20.0;
@@ -3360,6 +4059,7 @@ public sealed class NpcScriptHost
                 case "#1": Figure.Sword = value; break;
                 case "#2": Figure.Shield = value; break;
                 case "#3": Figure.Head = value; break;
+                case "#5": Figure.Horse = value; break;
                 case "#8": Figure.Body = value; break;
                 case var attribute when AttributeNumber(attribute ?? "") is var number and > 0: Figure.Attributes[number - 1] = value; break;
                 case "#n": Figure.Nickname = value; break;
@@ -3385,18 +4085,20 @@ public sealed class NpcScriptHost
             }
             else if (code is "#1" or "#2") Repicture(code == "#2", Word(statement, 1));
         };
+        runners[0x4EB764] = statement => PaletteChosen(statement.Strings[0]?.Text.Trim() ?? "");
+        runners[0x4F02E8] = statement => MapChosen(statement.Strings[0]?.Text.Trim() ?? "", statement.Strings[1]?.Text.Trim() ?? "");
         runners[0x4F0D18] = statement => Dress(11, statement.Strings[0]?.Text.Trim() ?? "");
         runners[0x4EFCA8] = statement => Dress(35, statement.Strings[0]?.Text.Trim() ?? "");
         runners[0x4EEFD8] = statement => Glide(ScriptValues.Value(statement.Expressions[0]), ScriptValues.Value(statement.Expressions[1]), ScriptValues.Value(statement.Expressions[2]), Whole(statement, 3));
-        runners[0x4EDFC8] = statement => Warp(Word(statement, 0), Player().X, Player().Y);
+        runners[0x4EDFC8] = statement => { if (!ServerDecides()) Warp(Word(statement, 0), Player().X, Player().Y); };
         runners[0x4ED0E0] = _ => TakeCarry();
         runners[0x4F080C] = statement =>
         {
             if (statement.Strings[0]?.Text.Trim() is not { Length: > 0 } name) return;
             string value = Word(statement, 1), key = name.ToLowerInvariant();
-            if (Strings.GetValueOrDefault(key, "") == value) return;
-            if (value.Length > 0) Strings[key] = value;
-            else Strings.Remove(key);
+            if (Table(key).GetValueOrDefault(key, "") == value) return;
+            if (value.Length > 0) Table(key)[key] = value;
+            else Table(key).Remove(key);
             Report(18, name + "=" + value);
         };
         runners[0x4EF68C] = statement => _tokens = Word(statement, 0).Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries);
@@ -3411,17 +4113,7 @@ public sealed class NpcScriptHost
         };
         runners[0x4ED2C8] = statement =>
         {
-            Images.Remove(Whole(statement, 0));
-            ImageModes.Remove(Whole(statement, 0));
-            ImagePolygons.Remove(Whole(statement, 0));
-            ImageTexts.Remove(Whole(statement, 0));
-            ImageAnimations.Remove(Whole(statement, 0));
-            ImageColours.Remove(Whole(statement, 0));
-            ImageParts.Remove(Whole(statement, 0));
-            ImageAlpha.Remove(Whole(statement, 0));
-            ImageZoom.Remove(Whole(statement, 0));
-            ImagesUnder.Remove(Whole(statement, 0));
-            ImagesOnScreen.Remove(Whole(statement, 0));
+            HideImage(Whole(statement, 0));
         };
         runners[0x4ECC20] = statement => { if (Images.ContainsKey(Whole(statement, 0))) ImageParts[Whole(statement, 0)] = (Whole(statement, 1), Whole(statement, 2), Whole(statement, 3), Whole(statement, 4)); };
         runners[0x4EB38C] = statement => ShowSign(Whole(statement, 0));
@@ -3430,17 +4122,7 @@ public sealed class NpcScriptHost
             int low = Whole(statement, 0), high = Whole(statement, 1);
             foreach (int number in Images.Keys.Where(key => key >= low && key <= high).ToList())
             {
-                Images.Remove(number);
-                ImageModes.Remove(number);
-                ImagePolygons.Remove(number);
-                ImageTexts.Remove(number);
-                ImageAnimations.Remove(number);
-                ImageColours.Remove(number);
-                ImageParts.Remove(number);
-                ImageAlpha.Remove(number);
-                ImageZoom.Remove(number);
-                ImagesUnder.Remove(number);
-                ImagesOnScreen.Remove(number);
+                HideImage(number);
             }
         };
         runners[0x4ECB38] = statement => CallThing(false, Whole(statement, 0), (statement.Strings[0]?.Text ?? "").Split(',', 2)[0].Trim());
@@ -3487,14 +4169,16 @@ public sealed class NpcScriptHost
         runners[0x4EB978] = statement => { if (Whole(statement, 0) == 0) HitSelf(Whole(statement, 1) / 2.0, ScriptValues.Value(statement.Expressions[2]), ScriptValues.Value(statement.Expressions[3])); else HitOther(Whole(statement, 0), Whole(statement, 1), ScriptValues.Value(statement.Expressions[2]), ScriptValues.Value(statement.Expressions[3])); };
         runners[0x4EFA58] = statement =>
         {
-            if (HostAt(Whole(statement, 0)) is { } struck)
+            if (HostAt(Whole(statement, 0)) is { HurtWay: (0, 0) } struck && struck.Figure?.Gani is not ("hurt" or "ridehurt" or "dead"))
             {
                 (double dx, double dy) = (struck.X.Get() + 1.5 - ScriptValues.Value(statement.Expressions[2]), struck.Y.Get() + 2 - ScriptValues.Value(statement.Expressions[3]));
                 double length = Math.Sqrt(dx * dx + dy * dy);
                 struck.HurtWay = length > 0 ? (dx / length, dy / length) : (1, 0);
+                int before = struck.HalfHearts;
                 struck.HalfHearts = Math.Max(0, struck.HalfHearts - ScriptMath.Round(ScriptValues.Value(statement.Expressions[1])));
+                if (struck.HalfHearts != before && struck.Figure is { } figure) (figure.Gani, figure.Step, figure.HeartTicks, figure.HalfHearts) = ("hurt", 0, struck.HalfHearts > 0 ? 60 : figure.HeartTicks, struck.HalfHearts);
+                CallThing(false, Whole(statement, 0), "washitnpc");
             }
-            CallThing(false, Whole(statement, 0), "washit");
         };
         runners[0x4EEE1C] = statement => ScreenEffect((ScriptValues.Value(statement.Expressions[0]), ScriptValues.Value(statement.Expressions[1]), ScriptValues.Value(statement.Expressions[2]), ScriptValues.Value(statement.Expressions[3])));
         runners[0x4EF7BC] = statement =>
@@ -3510,6 +4194,7 @@ public sealed class NpcScriptHost
         {
             int number = Whole(statement, 0), visibility = Whole(statement, 1);
             if (!Images.ContainsKey(number) || visibility < 0 || visibility > 20) return;
+            ImageLayers[number] = visibility;
             if (visibility == 0) ImagesUnder.Add(number);
             else ImagesUnder.Remove(number);
             if (visibility >= 4) ImagesOnScreen.Add(number);
@@ -3529,7 +4214,7 @@ public sealed class NpcScriptHost
         runners[0x4EF37C] = statement =>
         {
             List<string> lines = new();
-            double height = ScriptValues.Value(statement.Expressions[1]) * 24;
+            double height = ScriptMath.Round(ScriptValues.Value(statement.Expressions[1]) * 24);
             string body = Word(statement, 1).Trim();
             TextWrap.Wrap(body.StartsWith('@') ? body[1..] : body, " ," + (statement.Strings[0]?.Text.Trim() ?? ""), Whole(statement, 0), line => (int)Math.Round(MeasureText("@@" + line, height)), lines.Add);
             _tokens = lines.ToArray();
@@ -3537,7 +4222,7 @@ public sealed class NpcScriptHost
         runners[0x4F0368] = _ => TimedEverywhere = true;
         runners[0x4F12B8] = _ => Liftable = true;
         runners[0x4F0E34] = _ => { _showsTimer = true; ShowTimer(); };
-        runners[0x4F01F0] = statement => Bow = Word(statement, 0);
+        runners[0x4F01F0] = statement => { if (!SpecialWorld()) Bow = Word(statement, 0); };
         runners[0x4F0620] = statement => ShootParams = Word(statement, 0);
         runners[0x4EBDD8] = _ => ShootBall();
         runners[0x4EF514] = statement => SetZ(ScriptValues.Value(statement.Expressions[0]), ScriptValues.Value(statement.Expressions[1]), ScriptValues.Value(statement.Expressions[2]), ScriptValues.Value(statement.Expressions[3]), ScriptValues.Value(statement.Expressions[4]), ScriptValues.Value(statement.Expressions[5]), ScriptValues.Value(statement.Expressions[6]), ScriptValues.Value(statement.Expressions[7]));
@@ -3592,7 +4277,7 @@ public sealed class NpcScriptHost
         runners[0x4EF8A0] = statement => PlayerAnimation(Word(statement, 0));
         runners[0x4F1044] = _ => ScriptActions.DrawAsLight(Npc);
         foreach ((int address, int part) in new[] { (0x4F1318, 0), (0x4F1338, 1), (0x4F1358, 2), (0x4F1378, 3), (0x4F1398, 4) }) runners[address] = statement => Recolour(part, (int)statement.Value);
-        runners[0x4F001C] = statement => { if (Images.ContainsKey(Whole(statement, 0))) ImageModes[Whole(statement, 0)] = Whole(statement, 1); };
+        runners[0x4F001C] = statement => { if (Images.ContainsKey(Whole(statement, 0))) ImageModes[Whole(statement, 0)] = Whole(statement, 1) is var mode && (uint)mode < 3 ? mode : 0; };
         runners[0x4EEE64] = statement => HitAround(ScriptValues.Value(statement.Expressions[0]), ScriptValues.Value(statement.Expressions[1]), ScriptValues.Value(statement.Expressions[2]));
         runners[0x4EC568] = statement => PutNpc(Word(statement, 0), Word(statement, 1), ScriptValues.Value(statement.Expressions[0]), ScriptValues.Value(statement.Expressions[1]));
         runners[0x4EF5FC] = statement => { if (Word(statement, 0) is var standard && NumberedAnimations.Names.Contains(standard)) Replacing(standard, Word(statement, 1)); };
@@ -3644,7 +4329,7 @@ public sealed class NpcScriptHost
         runners[0x4F0E24] = _ => { Stats.Status &= ~0x10; Arming(false); };
         runners[0x4F0A20] = _ => Movement(true);
         runners[0x4F0A50] = _ => Movement(false);
-        runners[0x4EE064] = statement => Warp(Word(statement, 0), ScriptValues.Value(statement.Expressions[0]), ScriptValues.Value(statement.Expressions[1]));
+        runners[0x4EE064] = statement => { if (!ServerDecides()) Warp(Word(statement, 0), ScriptValues.Value(statement.Expressions[0]), ScriptValues.Value(statement.Expressions[1])); };
         runners[0x4F0D6C] = statement => { if (statement.Strings[0]?.Text.Trim() is { Length: > 0 } flag && Flags.Add(flag)) Report(18, flag); };
         runners[0x4F0DB8] = statement => { if (statement.Strings[0]?.Text.Trim() is { Length: > 0 } flag && Flags.Remove(flag)) Report(19, flag); };
         runners[0x4F0E04] = _ => ScriptActions.DrawOverPlayer(Npc);
@@ -3664,6 +4349,10 @@ public sealed class NpcScriptHost
         runners[0x4EE6D0] = statement => Stabled(Word(statement, 0), ScriptValues.Value(statement.Expressions[0]), ScriptValues.Value(statement.Expressions[1]));
         runners[0x4EE53C] = statement => { if (Whole(statement, 0) is >= 0 and <= 5 and var kind) { PlaySound(kind == 5 ? "water.wav" : "crush.wav"); PutLeaps(kind, ScriptValues.Value(statement.Expressions[1]), ScriptValues.Value(statement.Expressions[2])); } };
         runners[0x4EDD90] = statement => ScriptPictureParts.SetPicturePart(() => Hidden = false, picture => Picture = picture, Npc, () => null, statement.Strings[0]?.Text.Trim() ?? "", ScriptValues.Value(statement.Expressions[0]), ScriptValues.Value(statement.Expressions[1]), ScriptValues.Value(statement.Expressions[2]), ScriptValues.Value(statement.Expressions[3]));
+        foreach (int skipped in new[] { 0x4ECD34, 0x4ECE64, 0x4ED13C, 0x4ED810, 0x4ED8F0, 0x4ED9FC, 0x4EE6D0, 0x4EE780, 0x4EEBE4, 0x4EFA58, 0x4EFADC, 0x4EFE54, 0x4F0A20, 0x4F0A50 })
+            if (runners.TryGetValue(skipped, out Action<ScriptStatement>? run)) runners[skipped] = statement => { if (!SpecialWorld()) run(statement); };
+        foreach ((int address, int flags) in CommandFlags)
+            if (runners.TryGetValue(address, out Action<ScriptStatement>? run)) runners[address] = statement => { if (CommandMask() is var mask && (mask <= 0 || (flags & mask) != 0)) run(statement); };
         return true;
     }
 
@@ -3687,6 +4376,8 @@ public sealed class NpcScriptHost
 
     /// <summary>Plays a sound file when the script asks.</summary>
     public Action<string> PlaySound { get; set; } = _ => { };
+    /// <summary>Plays a sound heard from a place, faded and panned by its distance (original 0x522998).</summary>
+    public Action<string, double, double> PlaySoundAt { get; set; } = (_, _, _) => { };
 
     /// <summary>The world's terrain kind heights.</summary>
     public double[] GroundHeights { get; set; } = { 0, 3, 4, 5, 25, 55, 65 };
@@ -3726,6 +4417,10 @@ public sealed class NpcScriptHost
 
     /// <summary>The way a hit sent the object, one tile long (hurtdx, hurtdy).</summary>
     public (double X, double Y) HurtWay { get; set; }
+    /// <summary>The value shown over the object after a change: its icon kind (place in the pickup effect table), the value and the ticks left (+0x2A8, +0x2B0, +0x2AC; drawn at 0x55E1EB).</summary>
+    public (int Kind, double Value, int Ticks) Counter { get; set; }
+    /// <summary>The height a script gave this object (z, kept between -50 and 170), or nothing for the ground's (original 0x4F8A2C).</summary>
+    public double? KeptHeight { get; set; }
     public Action<bool> MapAllowing { get; set; } = _ => { };
 
     /// <summary>Puts another animation in the place of one of the player's standard ones (original 0x4EF5FC).</summary>
@@ -3748,27 +4443,48 @@ public sealed class NpcScriptHost
     public Func<List<ShotThing>> Arrows { get; set; } = () => new();
     public Action<int> TakeItem { get; set; } = _ => { };
     public Action ThrowCarry { get; set; } = () => { };
+
+    /// <summary>setminimap: the two files naming the map picture.</summary>
+    public Action<string, string> MapChosen { get; set; } = (_, _) => { };
+
+    /// <summary>playermap: whether the big map is open.</summary>
+    public Func<bool> MapOpened { get; set; } = () => false;
+
+    /// <summary>downloadpos: the bytes received so far of the file downloading in parts.</summary>
+    public Func<int> Downloaded { get; set; } = () => 0;
+
+    /// <summary>setbackpal: the picture whose palette the tiles take.</summary>
+    public Action<string> PaletteChosen { get; set; } = _ => { };
     public Action<int> Attach { get; set; } = _ => { };
     public Func<bool> Riding { get; set; } = () => false;
     public Action ShootBall { get; set; } = () => { };
     public Action<double, double, double, double, double, double, double, double> SetZ { get; set; } = (_, _, _, _, _, _, _, _) => { };
     public Action Follow { get; set; } = () => { };
+
+    /// <summary>Takes the object out of the player's followers (0x4F7ED3).</summary>
+    public Action Unfollow { get; set; } = () => { };
     public Func<bool> Follows { get; set; } = () => false;
     public Action<double, double, double, double, double, double, string, string> ShootAt { get; set; } = (_, _, _, _, _, _, _, _) => { };
     public Func<double, double, double> Height { get; set; } = (_, _) => 0;
     public Func<int> PlayerStep { get; set; } = () => 0;
     public Func<bool> PausedNow { get; set; } = () => false;
+    /// <summary>The picture of the horse the player rides, which text reads as #5.</summary>
+    public Func<string> RiddenHorse { get; set; } = () => "";
     public Action ShowTimer { get; set; } = () => { };
     private bool _showsTimer;
 
+    /// <summary>Whether showtimer was run, so the timer is drawn over the object.</summary>
+    public bool ShowsTimer => _showsTimer;
+
     /// <summary>The text drawn over the object: its timeout in whole seconds after timershow, else its message (original 0x55E302).</summary>
-    public string Overhead => _showsTimer ? (_timeout / 20).ToString(System.Globalization.CultureInfo.InvariantCulture) : Message;
+    public string Overhead => _showsTimer ? ScriptMath.Round(_timeout / 20.0).ToString(System.Globalization.CultureInfo.InvariantCulture) : Message;
     public Func<bool> LogEnabled { get; set; } = () => true;
 
     /// <summary>The lines scripts have logged with savelog, at most a thousand (original 0x4E9254).</summary>
     public static List<string> ScriptLog { get; } = new();
 
-    private static void AddLog(string line)
+    /// <summary>Adds a line to the log, keeping at most a thousand (original 0x4E9254).</summary>
+    public static void AddLog(string line)
     {
         ScriptLog.Add(line);
         if (ScriptLog.Count > 1000) ScriptLog.RemoveAt(0);
@@ -3782,6 +4498,15 @@ public sealed class NpcScriptHost
     public Func<bool, int, (double X, double Y, int Kind, double Time)?> LyingAt { get; set; } = (_, _) => null;
     public Func<int, (double X, double Y)> SignAt { get; set; } = _ => default;
     public Func<bool> OnAMap { get; set; } = () => false;
+    /// <summary>Whether the big map lists the current level (the player flag +0x158, 0x52E1B3).</summary>
+    public Func<bool> LevelOnMap { get; set; } = () => false;
+    /// <summary>Whether the world is one of the two special kinds the original checks at 0x516D5C and 0x516CD0.</summary>
+    public Func<bool> SpecialWorld { get; set; } = () => false;
+
+    /// <summary>The bits a command's flags must share for it to run, none when zero: 4 in an animation's script, else 8 for a connected ghost (0x55BD90, tested at 0x55C07F).</summary>
+    public Func<int> CommandMask { get; set; } = () => 0;
+
+    private static readonly Dictionary<int, int> CommandFlags = new() { [0x4EB270] = 12, [0x4EB27C] = 12, [0x4EB288] = 12, [0x4EB298] = 12, [0x4EB2A8] = 12, [0x4EB2B8] = 12, [0x4EB2C8] = 12, [0x4EB2D8] = 12, [0x4EB38C] = 0, [0x4EB444] = 0, [0x4EB4BC] = 4, [0x4EB570] = 9, [0x4EB764] = 9, [0x4EB978] = 0, [0x4EBB6C] = 0, [0x4EBDD8] = 0, [0x4EBFF8] = 0, [0x4EC1F8] = 0, [0x4EC3E0] = 0, [0x4EC568] = 0, [0x4EC79C] = 0, [0x4EC8D8] = 0, [0x4ECA24] = 0, [0x4ECB38] = 0, [0x4ECC20] = 4, [0x4ECD34] = 0, [0x4ECE64] = 0, [0x4ECF98] = 0, [0x4ED0E0] = 0, [0x4ED13C] = 0, [0x4ED2C8] = 12, [0x4ED338] = 12, [0x4ED3F8] = 0, [0x4ED50C] = 0, [0x4ED6A8] = 4, [0x4ED7CC] = 9, [0x4ED810] = 0, [0x4ED8F0] = 0, [0x4ED9FC] = 0, [0x4EDB18] = 15, [0x4EDB1C] = 15, [0x4EDCDC] = 4, [0x4EDCE8] = 12, [0x4EDCF4] = 12, [0x4EDD00] = 9, [0x4EDD90] = 9, [0x4EDF84] = 0, [0x4EDFC8] = 0, [0x4EE064] = 0, [0x4EE0F8] = 0, [0x4EE3A8] = 0, [0x4EE3B0] = 0, [0x4EE3BC] = 0, [0x4EE3C8] = 0, [0x4EE3D4] = 0, [0x4EE444] = 0, [0x4EE53C] = 4, [0x4EE660] = 0, [0x4EE6D0] = 0, [0x4EE780] = 0, [0x4EE828] = 0, [0x4EE8E0] = 0, [0x4EE974] = 0, [0x4EE9E8] = 0, [0x4EEA7C] = 0, [0x4EEAF8] = 0, [0x4EEB8C] = 0, [0x4EEBE4] = 0, [0x4EECB0] = 0, [0x4EEDA8] = 9, [0x4EEE1C] = 8, [0x4EEE64] = 0, [0x4EEF08] = 0, [0x4EEF5C] = 0, [0x4EEFD8] = 0, [0x4EF038] = 0, [0x4EF0C8] = 0, [0x4EF1F4] = 0, [0x4EF228] = 0, [0x4EF2C4] = 12, [0x4EF37C] = 12, [0x4EF488] = 0, [0x4EF514] = 9, [0x4EF5FC] = 0, [0x4EF68C] = 4, [0x4EF710] = 4, [0x4EF7BC] = 10, [0x4EF828] = 10, [0x4EF850] = 10, [0x4EF8A0] = 0, [0x4EF960] = 9, [0x4EFA58] = 0, [0x4EFADC] = 1, [0x4EFB50] = 8, [0x4EFBF0] = 0, [0x4EFC4C] = 0, [0x4EFCA8] = 0, [0x4EFD44] = 15, [0x4EFD84] = 0, [0x4EFDF8] = 0, [0x4EFE54] = 0, [0x4EFEEC] = 0, [0x4EFF20] = 4, [0x4EFFB0] = 4, [0x4F001C] = 12, [0x4F00A4] = 9, [0x4F0108] = 0, [0x4F017C] = 0, [0x4F01F0] = 0, [0x4F0268] = 9, [0x4F02E8] = 8, [0x4F0368] = 4, [0x4F0378] = 0, [0x4F03F4] = 8, [0x4F0470] = 8, [0x4F0538] = 8, [0x4F0578] = 8, [0x4F05C0] = 0, [0x4F0620] = 0, [0x4F0670] = 0, [0x4F0684] = 8, [0x4F06BC] = 0, [0x4F06E8] = 8, [0x4F0714] = 8, [0x4F0734] = 0, [0x4F07A0] = 9, [0x4F080C] = 5, [0x4F08A0] = 12, [0x4F0900] = 0, [0x4F0990] = 9, [0x4F0A20] = 0, [0x4F0A50] = 0, [0x4F0A80] = 12, [0x4F0AA8] = 15, [0x4F0B3C] = 15, [0x4F0BE8] = 15, [0x4F0C34] = 0, [0x4F0C50] = 0, [0x4F0C60] = 0, [0x4F0C74] = 9, [0x4F0C84] = 15, [0x4F0CE4] = 4, [0x4F0CEC] = 9, [0x4F0CFC] = 0, [0x4F0D18] = 0, [0x4F0D6C] = 0, [0x4F0DB8] = 0, [0x4F0E04] = 9, [0x4F0E14] = 0, [0x4F0E24] = 0, [0x4F0E34] = 0, [0x4F0E44] = 15, [0x4F0EC8] = 15, [0x4F0F1C] = 15, [0x4F0F70] = 15, [0x4F0FB8] = 15, [0x4F1010] = 15, [0x4F1038] = 15, [0x4F1044] = 9, [0x4F1054] = 1, [0x4F1058] = 0, [0x4F106C] = 0, [0x4F107C] = 0, [0x4F1090] = 0, [0x4F10A0] = 0, [0x4F1104] = 0, [0x4F117C] = 0, [0x4F11E0] = 0, [0x4F1240] = 0, [0x4F12B8] = 0, [0x4F12C8] = 0, [0x4F12D8] = 0, [0x4F12E8] = 0, [0x4F12F8] = 0, [0x4F1308] = 0, [0x4F1318] = 0, [0x4F1338] = 0, [0x4F1358] = 0, [0x4F1378] = 0, [0x4F1398] = 0, [0x55C160] = 15 };
     public Func<string, (int X, int Y)> MapPlace { get; set; } = _ => (-1, -1);
     public Func<bool> Reads { get; set; } = () => false;
     public Func<int, bool> VirtualKey { get; set; } = _ => false;
@@ -3809,6 +4534,8 @@ public sealed class NpcScriptHost
         {
             using System.IO.FileStream stream = System.IO.File.OpenRead(arrays);
             OnlineWorld.LeapTable = TileArrays.Leaps(stream);
+            using System.IO.FileStream again = System.IO.File.OpenRead(arrays);
+            OnlineWorld.ShotSprites = SpriteTable.Read(again);
         }
         if (System.IO.Directory.Exists(sets)) TileObjects = System.IO.Directory.EnumerateFiles(sets, "objects*.txt").Order(StringComparer.OrdinalIgnoreCase).SelectMany(file => ObjectSetText.Read(System.IO.File.ReadAllLines(file, Encoding.Latin1), "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")).ToList();
     }
@@ -3819,6 +4546,7 @@ public sealed class NpcScriptHost
     public Func<bool> Spins { get; set; } = () => false;
     public Func<int> FreezeTicks { get; set; } = () => 0;
     public Func<bool> Peaceful { get; set; } = () => false;
+    public Func<bool> Sparring { get; set; } = () => false;
     public Func<double, double, bool> WaterAt { get; set; } = (_, _) => false;
     public Func<double> WaterLevel { get; set; } = () => 0;
     public Action<double> Flood { get; set; } = _ => { };
@@ -3846,6 +4574,11 @@ public sealed class NpcScriptHost
     public Func<bool> Leads { get; set; } = () => true;
     public Func<(double X, double Y)> Knock { get; set; } = () => (0, 0);
     public Func<double> KnockPower { get; set; } = () => 0;
+    /// <summary>Whether the local player is in the hurt state (mode 3 of 0x528668).</summary>
+    public Func<bool> Hurting { get; set; } = () => false;
+
+    /// <summary>The local player's old sprite number: zero on special worlds, else 39 while hurt and 40 with no hearts left (original 0x4F4778).</summary>
+    private int OwnSprite() => SpecialWorld() ? 0 : Stats.HalfHearts <= 0 ? 40 : Hurting() ? 39 : NumberedAnimations.Sprite(Stats.Gani, PlayerStep());
     public Action<string, double, double> Stabled { get; set; } = (_, _, _) => { };
     public Action<int> Unstabled { get; set; } = _ => { };
     public Func<int, string?> HorseGiven { get; set; } = _ => null;
@@ -3884,6 +4617,18 @@ public sealed class NpcScriptHost
 
     /// <summary>The player's place.</summary>
     public Func<(double X, double Y)> Player { get; set; } = () => (0, 0);
+    /// <summary>Moves the local player across or down; NaN leaves that coordinate (playerx and playery assignments, original 0x4F7814 and 0x4F78D4).</summary>
+    public Action<double, double> PlacePlayer { get; set; } = (_, _) => { };
+    /// <summary>The game's frame counter (+0x258).</summary>
+    public Func<int> Frames { get; set; } = () => 0;
+    /// <summary>Raises "playerdies" on every object and weapon (0x5337B0 with event five).</summary>
+    public Action Dying { get; set; } = () => { };
+    /// <summary>Closes the pause menu (0x5286CC with zero).</summary>
+    public Action Unpause { get; set; } = () => { };
+    /// <summary>How far the current level lies into the big map, in tiles.</summary>
+    public Func<(double X, double Y)> CornerOffset { get; set; } = () => (0, 0);
+
+    private static readonly Dictionary<int, string> PlainPlayerNames = new() { [0x4F4228] = "playerx", [0x4F42B0] = "playery", [0x4F4360] = "playerrupees", [0x4F43C8] = "playerdarts", [0x4F4430] = "playerbombs", [0x4F4498] = "playerhearts", [0x4F455C] = "playerdir", [0x4F45D0] = "playerglovepower", [0x4F4708] = "playerheadset", [0x4F4778] = "playersprite", [0x4F499C] = "playermp", [0x4F4A04] = "playerap", [0x4F4844] = "playerz" };
 
     private static double Angle(double dx, double dy)
     {
@@ -3986,17 +4731,26 @@ public sealed class NpcScriptHost
         text = text.Replace("#c", Spoken).Replace("#a", Stats.Account).Replace("#n", Stats.Nickname);
         for (int slot = 0; slot < 5 && text.Contains("#C", StringComparison.Ordinal); slot++) text = text.Replace("#C" + slot, Worn((char)('A' + slot)));
         if (text.Contains("#f", StringComparison.Ordinal) && !text.Contains("#f(", StringComparison.Ordinal)) text = text.Replace("#f", Worn('f'));
-        text = text.Replace("#5", "");
+        if (text.Contains("#5", StringComparison.Ordinal)) text = text.Replace("#5", RiddenHorse());
         if (text.Contains("#6", StringComparison.Ordinal)) text = text.Replace("#6", Worn('6'));
         if (text.Contains("#m", StringComparison.Ordinal)) text = text.Replace("#m", Worn('m'));
         if (text.Contains("#g", StringComparison.Ordinal)) text = text.Replace("#g", Guild(Stats.Nickname));
         for (int at = text.IndexOf("#s(", StringComparison.Ordinal); at >= 0 && text.IndexOf(')', at) is var close && close > at; at = text.IndexOf("#s(", StringComparison.Ordinal))
-            text = text[..at] + Strings.GetValueOrDefault(text[(at + 3)..close].Trim().ToLowerInvariant(), "").Replace("#s(", "") + text[(close + 1)..];
+            text = text[..at] + StringNamed(text[(at + 3)..close]).Replace("#s(", "") + text[(close + 1)..];
         return text;
     }
 
     /// <summary>The named strings of scripts, shared by the things of the world.</summary>
     public Dictionary<string, string> Strings { get; set; } = new();
+
+    private readonly Dictionary<string, string> _ownStrings = new();
+
+    /// <summary>The object's own "this." strings (original +0x20C, 0x551C50).</summary>
+    public IReadOnlyDictionary<string, string> OwnStrings => _ownStrings;
+
+    private string StringNamed(string name) => name.Trim().ToLowerInvariant() is var key ? Table(key).GetValueOrDefault(key, "") : "";
+
+    private Dictionary<string, string> Table(string key) => key.StartsWith("this.", StringComparison.Ordinal) ? _ownStrings : Strings;
 
     private static bool HasWord(string text, string word)
     {
@@ -4026,7 +4780,6 @@ public sealed class NpcScriptHost
     public Action<int, string> Dress { get; set; } = (_, _) => { };
 
     private readonly List<MoveStep> _moves = new();
-    private bool _half;
 
     private void Glide(double dx, double dy, double seconds, int options)
     {
@@ -4034,9 +4787,13 @@ public sealed class NpcScriptHost
         _moves.Add(new MoveStep { StartX = x, StartY = y, Dx = dx, Dy = dy, Time = seconds, TargetX = x + dx, TargetY = y + dy, Flags = options });
     }
 
+    /// <summary>The thing's size in pixels, which places the point a move tries for walls and water (0x55885C).</summary>
+    public Func<(int Width, int Height)> BodySize { get; set; } = () => (0, 0);
+
     private void StepMoves()
     {
-        MoveQueueSteps steps = new() { X = X.Get(), Y = Y.Get(), Epsilon = 0.0001, Queue = _moves, Blocked = OnWall, Script = name => Raise(name) };
+        (int wide, int tall) = BodySize();
+        MoveQueueSteps steps = new() { WidthTiles = wide / 16.0, HeightTiles = tall / 16.0, X = X.Get(), Y = Y.Get(), Epsilon = 0.0001, Queue = _moves, Facing = Facing, Flagged = Figure is not null, Bomy = Figure?.Gani.StartsWith("bomy_", StringComparison.Ordinal) == true, Animate = (name, index) => { if (Figure is not null) Figure.Gani = name ?? NumberedAnimations.Names[index]; }, Face = way => Facing = way, Blocked = OnWall, HasOwner = true, OwnerBlocked = (x, y) => TileType(x, y) == 11, Script = name => Raise(name) };
         MoveQueue.Run(steps);
         X.Set(steps.X);
         Y.Set(steps.Y);
@@ -4047,6 +4804,32 @@ public sealed class NpcScriptHost
 
     /// <summary>The pictures the script shows, by their numbers: the file and the place in the level.</summary>
     public SortedDictionary<int, (string Picture, double X, double Y)> Images { get; } = new();
+
+    /// <summary>Removes one shown image, text or polygon with its settings (0x4ED2C8).</summary>
+    private void HideImage(int number)
+    {
+        Images.Remove(number);
+        ImageModes.Remove(number);
+        ImagePolygons.Remove(number);
+        ImageTexts.Remove(number);
+        ImageAnimations.Remove(number);
+        ImageColours.Remove(number);
+        ImageParts.Remove(number);
+        ImageAlpha.Remove(number);
+        ImageZoom.Remove(number);
+        ImageLayers.Remove(number);
+        ImagesUnder.Remove(number);
+        ImagesOnScreen.Remove(number);
+    }
+
+    /// <summary>Removes every image, text and polygon the object shows, with their settings (0x529170).</summary>
+    public void ClearImages()
+    {
+        foreach (int number in Images.Keys.Concat(ImageTexts.Keys).Concat(ImagePolygons.Keys).ToList())
+        {
+            HideImage(number);
+        }
+    }
 
     /// <summary>The parts of shown pictures that were chosen: left, top, width and height in pixels.</summary>
     public Dictionary<int, (int X, int Y, int Width, int Height)> ImageParts { get; } = new();
@@ -4072,6 +4855,18 @@ public sealed class NpcScriptHost
     /// <summary>Whether the player is swimming.</summary>
     public Func<bool> Swimming { get; set; } = () => false;
 
+    /// <summary>Whether a warp is waiting for its level (player slot 31, 0x528534).</summary>
+    public Func<bool> AwaitingLevel { get; set; } = () => false;
+
+    /// <summary>Whether the server runs the session (packet 44, read through 0x545E40).</summary>
+    public Func<bool> ServerDecides { get; set; } = () => false;
+
+    /// <summary>What the timeout countdown 0x55E424 tests: a client, server mode, leading, the object in the player's level, and other players there.</summary>
+    public Func<(bool Client, bool ServerMode, bool Leading, bool InLevel, bool Shared)> TimeoutState { get; set; } = () => (false, false, false, false, false);
+
+    /// <summary>Removes the images every weapon shows when default movement is on (0x529170 at the end of 0x5346A4).</summary>
+    public Action ClearWeaponImages { get; set; } = () => { };
+
     /// <summary>How many things, signs and weapons there are.</summary>
     public Func<(int Things, int Signs, int Weapons)> Counts { get; set; } = () => (0, 0, 0);
 
@@ -4080,6 +4875,9 @@ public sealed class NpcScriptHost
 
     /// <summary>The place in the level under the mouse.</summary>
     public Func<(double X, double Y)> Mouse { get; set; } = () => (0, 0);
+
+    /// <summary>Puts the mouse over a place in the level (the mousex and mousey setters, original 0x4F7504).</summary>
+    public Action<double, double> PlaceMouse { get; set; } = (_, _) => { };
 
     /// <summary>Stops players hurting each other in this level.</summary>
     public Action Peace { get; set; } = () => { };
@@ -4141,6 +4939,9 @@ public sealed class NpcScriptHost
     /// <summary>How far the thing itself is zoomed about its middle.</summary>
     public double Zoom { get; private set; } = 1;
 
+    /// <summary>The layers changeimgvis gave shown pictures.</summary>
+    public Dictionary<int, int> ImageLayers { get; } = new();
+
     /// <summary>The shown pictures drawn under the players.</summary>
     public HashSet<int> ImagesUnder { get; } = new();
 
@@ -4194,9 +4995,9 @@ public sealed class NpcScriptHost
         : node.Operation?.Name == "w" && node.Parts[0] is { } held ? WeaponName(ScriptMath.Round(ScriptValues.Value(held)))
         : Expand(node.Text);
 
-    private System.Collections.Generic.List<string> Listed(string list) => ScriptFlags.Split(Strings.GetValueOrDefault(list.Trim().ToLowerInvariant(), ""));
+    private System.Collections.Generic.List<string> Listed(string list) => ScriptFlags.Split(StringNamed(list));
 
-    private string Item(string list, int at) => ScriptFlags.Split(Strings.GetValueOrDefault(list.Trim().ToLowerInvariant(), "")) is { } items && at >= 0 && at < items.Count ? items[at] : "";
+    private string Item(string list, int at) => ScriptFlags.Split(StringNamed(list)) is { } items && at >= 0 && at < items.Count ? items[at] : "";
 
     private static string Cut(string text, int start, int length)
     {
@@ -4209,17 +5010,17 @@ public sealed class NpcScriptHost
     {
         string name = statement.Strings[0]?.Text.Trim() ?? "", key = name.ToLowerInvariant();
         if (name.Length == 0) return;
-        bool found = Strings.TryGetValue(key, out string? text);
+        bool found = Table(key).TryGetValue(key, out string? text);
         if (!found && !create) return;
         System.Collections.Generic.List<string> items = found ? ScriptFlags.Split(text!) : new();
         if (!change(items)) return;
-        Strings[key] = ScriptFlags.Join(items);
-        Report(18, name + "=" + Strings[key]);
+        Table(key)[key] = ScriptFlags.Join(items);
+        Report(18, name + "=" + Table(key)[key]);
     }
 
     private void Report(int code, string text)
     {
-        if (!text.StartsWith("this.", StringComparison.OrdinalIgnoreCase) && !text.StartsWith("local.", StringComparison.OrdinalIgnoreCase)) FlagChanged(code, text);
+        if ((!ServerDecides() || text.StartsWith("client.", StringComparison.Ordinal)) && !text.StartsWith("local.", StringComparison.Ordinal) && !text.StartsWith("this.", StringComparison.Ordinal)) FlagChanged(code, text);
     }
 
     /// <summary>The words above the thing (original +0x88, at most 200 characters).</summary>
@@ -4231,8 +5032,23 @@ public sealed class NpcScriptHost
     /// <summary>The person the thing shows itself as after showcharacter.</summary>
     public OnlinePlayer? Figure { get; set; }
 
-    /// <summary>The old sprite number of this object's character animation at its first step; zero without one (original 0x4F6F10).</summary>
-    public int SpriteNumber() => Figure is { } figure ? NumberedAnimations.Sprite(figure.Gani, 0) : 0;
+    /// <summary>The old sprite number of this object's character animation at its current step; zero without one (original 0x4F6F10).</summary>
+    /// <summary>Puts a character into the old sprite animation "def" at the given step: 0 to 38, or 39 and 40 (original 0x4F871C through 0x56FC00); nothing on special worlds.</summary>
+    /// <summary>The number of frames of a named animation, or nothing when it is not loaded.</summary>
+    public Func<string, int?> GaniFrames { get; set; } = _ => null;
+
+    public void SetSprite(double wanted)
+    {
+        if (Figure is not { } figure || SpecialWorld() || !(wanted is >= 0 and <= 38 || ScriptMath.Round(wanted) is 39 or 40)) return;
+        int before = SpriteNumber();
+        if (ScriptMath.Round(wanted) == 9) PlaySoundAt(SwordPower == 2 ? "axe.wav" : "sword.wav", X.Get() + 1.5, Y.Get() + 2);
+        if (ScriptMath.Round(wanted) == 33 && Bow.Length > 0) { figure.Gani = NumberedAnimations.Names[15] + "," + Bow; return; }
+        figure.Gani = "def";
+        if (ScriptMath.Round(wanted) < (GaniFrames("def") ?? int.MaxValue)) figure.Step = ScriptMath.Round(wanted);
+        if (figure.Step is 23 or 39 || figure.Step == 20 && before != 20 && Frames() % 5 == 0) PlaySoundAt(LevelSteps.LiftSound(figure.Male), X.Get() + 1.5, Y.Get() + 2);
+    }
+
+    public int SpriteNumber() => Figure is { } figure ? NumberedAnimations.Sprite(figure.Gani, figure.Step) : 0;
 
     /// <summary>The way the thing faces: 0 up, 1 left, 2 down, 3 right.</summary>
     public int Facing { get; set; } = 2;
@@ -4329,12 +5145,22 @@ public sealed class NpcScriptHost
     public void Tick()
     {
         if (run is null || Npc.Destroyed) return;
-        if (_moves.Count > 0 && (_half = !_half)) StepMoves();
-        if (_timeout > 0 && --_timeout == 0) Raise("timeout");
+        if (_waiting is { } held)
+        {
+            _params = held.Parameters;
+            Advance(held.Event);
+            return;
+        }
+        if (Debugger.Paused) return;
+        if (_moves.Count > 0) StepMoves();
+        (bool client, bool serverMode, bool leading, bool inLevel, bool shared) = TimeoutState();
+        bool fired = false;
+        _timeout = TimeoutCountdown.Tick(true, client, serverMode, leading, inLevel, shared, TimedEverywhere, _timeout, () => { }, () => fired = true);
+        if (fired) Raise("timeout");
         if (Npc.SleepTicks <= 0 || --Npc.SleepTicks > 0) return;
         run.Flow.Stopped = false;
         run.Flow.Position = Npc.ResumePosition;
-        run.Run(StepLimit);
+        Advance("");
     }
 
     /// <summary>Raises an event: the script runs from its start with the event's condition true.</summary>
@@ -4344,19 +5170,32 @@ public sealed class NpcScriptHost
     public bool Raise(string name, string value)
     {
         List<string> before = _params;
-        _params = ParameterList.Split(value, ",");
-        try { return Raise(name); }
+        _params = ParameterList.Split(value.Length == 0 && OwnParameters is { } own ? own : value, ",");
+        try { return Run(name); }
         finally { _params = before; }
     }
 
-    public bool Raise(string name)
+    /// <summary>The parameters an object owned by a player falls back on when its event brings none (+0x50, original 0x55AEE1); none for other objects.</summary>
+    public string? OwnParameters { get; set; }
+
+    /// <summary>Raises an event with no value: the parameters are cleared, or for an owned object set to its own (original 0x55AEC0 to 0x55AF17).</summary>
+    public bool Raise(string name) => Raise(name, "");
+
+    private bool Run(string name)
     {
-        if (run is null || Npc.Destroyed) return false;
+        if (run is null || Npc.Destroyed || Debugger.Paused) return false;
         events.Add(name);
         run.Begin(0);
-        run.Run(StepLimit);
-        events.Remove(name);
+        Advance(name);
         return true;
+    }
+
+    private void Advance(string name)
+    {
+        run!.Run(StepLimit);
+        _waiting = run.Waiting ? (name, _params) : null;
+        if (run.Finished && Debugger.Held == run) Debugger.Run();
+        if (_waiting is null) events.Remove(name);
     }
 }
 
@@ -4396,9 +5235,9 @@ public sealed partial class OnlineWorld
     }
 
     /// <summary>Sends the status property when it changes: paused adds one, male four (original 0x53F799).</summary>
-    public void ReportStatus(bool paused)
+    public void ReportStatus(bool paused, bool hiding = false)
     {
-        int status = Self.Status & ~5 | (paused ? 1 : 0) | (Self.Male ? 4 : 0);
+        int status = Self.Status & ~0x6F | (paused ? 1 : 0) | (Unseen > 0 || hiding ? 2 : 0) | (Self.Male ? 4 : 0) | (Self.HalfHearts <= 0 && DeadTicks >= 28 ? 8 : 0) | (SwordHidden >= 0 ? 0x20 : 0) | (Self.CanSpin ? 0x40 : 0);
         if (status == _reportedStatus) return;
         _reportedStatus = status;
         Rearmed.Enqueue((18, ((char)(status + 32)).ToString()));
@@ -4409,6 +5248,12 @@ public sealed partial class OnlineWorld
 
     /// <summary>The direction a script turned the player to, for the client to take.</summary>
     public int? Turned { get; set; }
+
+    /// <summary>Marks the players a voice block is sent to for ten frames: those of the nine neighbouring cells within sixteen tiles each way (original 0x548B9C-0x548BBC, 0x543F20).</summary>
+    public void Whispered()
+    {
+        foreach (OnlinePlayer other in NearbyPlayers.Collect(Self.X, Self.Y, false, Others.Values.Where(other => (other.Level.Length == 0 || other.Level == LevelName || other.GridX != Self.GridX || other.GridY != Self.GridY) && Math.Abs(other.GridX - Self.GridX) <= 1 && Math.Abs(other.GridY - Self.GridY) <= 1).GroupBy(other => (other.GridX - Self.GridX + 1, other.GridY - Self.GridY + 1)).Select(cell => (cell.Key.Item1, cell.Key.Item2, cell.Select(other => new NearPlayer<OnlinePlayer>(other, other.X, other.Y, other.Unlisted, other.Unheard, other.Muted, other.HomeCellOnly)))), [], 0, 0)) other.HeardTicks = 10;
+    }
 
     /// <summary>The player said a line: every thing hears it and runs "playerchats".</summary>
     public void Chatted(string line)
@@ -4435,6 +5280,12 @@ public sealed partial class OnlineWorld
     public void MousePressed(string button)
     {
         foreach (OnlineNpc npc in Listeners()) npc.Host.Raise("mousedown", button);
+    }
+
+    /// <summary>A character was typed: scripts run "keypressed" with its key code and the character (original 0x521C64).</summary>
+    public void KeyTyped(int code, char character)
+    {
+        foreach (OnlineNpc npc in Listeners()) npc.Host.Raise("keypressed", $"{code},{character}");
     }
 
     /// <summary>The features scripts leave enabled, all of them at first (enablefeatures).</summary>
@@ -4464,7 +5315,7 @@ public sealed partial class OnlineWorld
     public bool ChatAllowed => (Features & 0x40) != 0;
 
     /// <summary>Whether the pause key may pause (original 0x534FEE).</summary>
-    public bool PauseAllowed => (Features & 2) != 0 && !_pauseDisabled;
+    public bool PauseAllowed => (Features & 2) != 0 && !_pauseDisabled && !Sparring;
 
     private bool _pauseDisabled;
 
@@ -4509,13 +5360,24 @@ public sealed partial class OnlineWorld
     public bool CanSelectWeapons { get; private set; } = true;
 
     /// <summary>The parts of the status display to draw, one bit each (the player's word at +0x274).</summary>
-    public int HudParts { get; private set; } = 0x7FF;
+    public int HudParts { get => Ghost ? 0x500 : _hudParts; private set => _hudParts = value; }
+    private int _hudParts = 0x7FF;
 
     /// <summary>The place in the level under the mouse, as the client last saw it.</summary>
     public (double X, double Y) Pointer { get; set; }
 
+    /// <summary>Told when a script moves the mouse to a place of the level.</summary>
+    public Action<double, double>? MouseMoved { get; set; }
+
     /// <summary>Whether this level stops players hurting each other.</summary>
     public bool NoKilling { get; private set; }
+
+    /// <summary>Set when a level script moved the player, which unlike a weapon's move does not raise the moved flag +0x180 (0x4F7829 to 0x4F784D).</summary>
+    public bool QuietlyPlaced { get; set; }
+    /// <summary>Whether an object marked as a sparring zone makes the level one (original 0x55AF49).</summary>
+    public bool Sparring => Here.Any(Zone);
+
+    private static bool Zone(OnlineNpc npc) => npc.SparringZone;
 
     /// <summary>The place a script holds the view on.</summary>
     public (double X, double Y)? Focus { get; private set; }
@@ -4546,7 +5408,7 @@ public sealed partial class OnlineWorld
     public void Unchest(int item, double x, double y)
     {
         Gain(item);
-        if (item >= 0 && item < DroppedItems.EffectOfKind.Length) Items.Add(new DroppedItem { Kind = DroppedItems.EffectOfKind[item], Timer = 0x18, X = x, Y = y - 1, Taken = true });
+        if (item >= 0 && item < DroppedItems.EffectOfKind.Length) Items.Add(new DroppedItem { Kind = DroppedItems.EffectOfKind[item], Timer = 0x18, X = x, Y = y - 1, Taken = true, Brief = true });
     }
 
     /// <summary>Takes what a dropped thing or a chest holds, by its item number.</summary>
@@ -4562,9 +5424,6 @@ public sealed partial class OnlineWorld
         if (state.SwordPicture is { } sword) Self.Sword = sword;
         if (state.ShieldPicture is { } shield) Self.Shield = shield;
     }
-
-    /// <summary>Whether a script asked for the carried thing to be thrown.</summary>
-    public bool Throwing { get; set; }
 
     /// <summary>The picture signs and menus are lettered with, as a script last chose it.</summary>
     public string LettersFile { get; set; } = "letters.png";
@@ -4604,10 +5463,10 @@ public sealed partial class OnlineWorld
     {
         int way = direction & 3;
         (double dx, double dy) = PushReach[way];
-        if (Npcs.Values.FirstOrDefault(entry => !entry.Host.Hidden && Covers(entry, Self.X + dx, Self.Y + dy)) is not { } found || !found.Host.Pushable || !EdgeFree(found, way)) return null;
+        if (Here.FirstOrDefault(entry => !entry.Host.Hidden && Covers(entry, Self.X + dx, Self.Y + dy)) is not { } found || !found.Host.Pushable || !EdgeFree(found, way)) return null;
         bool wet = InWater(found.X + 1.5, found.Y + 2.0);
         (int X, int Y)? step = Shift(found, way, 1, "waspushed");
-        if (found.Host.Npc.IsCharacter && InWater(found.X + 1.5, found.Y + 2.0) != wet) Cross(found, !wet);
+        if (!found.Host.Hidden && InWater(found.X + 1.5, found.Y + 2.0) != wet) Cross(found, !wet);
         return step;
     }
 
@@ -4616,9 +5475,9 @@ public sealed partial class OnlineWorld
         if (entered)
         {
             AddLeaps(5, character.X + 0.5, character.Y + 1.0);
-            Detonations.Enqueue("water.wav");
+            Heard.Enqueue(LevelSteps.EffectSound(5, character.X + 0.5, character.Y + 1.0));
         }
-        if (character.Host.Figure is { } figure && (entered ? figure.Gani != "dead" : figure.Gani == "dead")) figure.Gani = entered ? "swim" : "idle";
+        if (character.Host.Npc.IsCharacter && character.Host.Figure is { } figure && (entered ? figure.Gani != "dead" : figure.Gani == "dead")) figure.Gani = entered ? "swim" : "idle";
     }
 
     /// <summary>Pulls the pullable object ahead of the player one tile toward the player when the tiles behind the player and beyond the object are free; gives the step the player takes back (original 0x531110).</summary>
@@ -4626,7 +5485,7 @@ public sealed partial class OnlineWorld
     {
         int way = direction & 3;
         (double dx, double dy) = PullReach[way];
-        if (Npcs.Values.FirstOrDefault(entry => !entry.Host.Hidden && Covers(entry, Self.X + dx, Self.Y + dy)) is not { } found || !found.Host.Pullable) return null;
+        if (Here.FirstOrDefault(entry => !entry.Host.Hidden && Covers(entry, Self.X + dx, Self.Y + dy)) is not { } found || !found.Host.Pullable) return null;
         (int column, int row) = ((int)Math.Floor(Self.X + dx), (int)Math.Floor(Self.Y + dy));
         if (PullBehind[way].Any(offset => Blocked(column + offset.X, row + offset.Y)) || !EdgeFree(found, way ^ 2)) return null;
         return Shift(found, way, -1, "pulled");
@@ -4646,7 +5505,10 @@ public sealed partial class OnlineWorld
     }
 
     /// <summary>The objects to draw: those on the level and the one in the player's hands.</summary>
-    public IEnumerable<OnlineNpc> DrawnThings => CarriedThing is null ? Npcs.Values : Npcs.Values.Append(CarriedThing);
+    public IEnumerable<OnlineNpc> DrawnThings => CarriedThing is null ? Here : Here.Append(CarriedThing);
+
+    /// <summary>The npcs of the level the player is in: those numbered below 1000 and the server's others last sent in it.</summary>
+    public IEnumerable<OnlineNpc> Here => Npcs.Values.Where(npc => npc.Id < 1000 || npc.Level.Equals(LevelName, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Puts the carried object above the carry base place, centred on it (original 0x5690E5 to 0x569150).</summary>
     public void PlaceCarried(double x, double y)
@@ -4734,6 +5596,22 @@ public sealed partial class OnlineWorld
         RemoveItem(index);
     }
 
+    /// <summary>take2: the numbered dropped thing goes to the running object, which gains its rupees, bombs, darts or heart and shows the new count for 20 ticks (original 0x4ED8F0, 0x55B3B8); not on special worlds or without a level.</summary>
+    public void Take(int index, NpcScriptHost taker)
+    {
+        if (SpecialWorld || !HasBoard || index < 0 || index >= Items.Count) return;
+        if (Array.IndexOf(DroppedItems.EffectOfKind, Items[index].Kind) is >= 0 and var effect)
+        {
+            ItemHolder holder = new() { Rupees = taker.Rupees, Bombs = taker.Bombs, Arrows = taker.Darts, Power = taker.HalfHearts / 2.0 };
+            (holder.Levels[0], holder.Levels[1], holder.Levels[2], holder.Levels[3]) = (taker.GlovePower, taker.BombPower, taker.SwordPower, taker.ShieldPower);
+            ItemEffects.Apply(holder, effect);
+            (taker.Rupees, taker.Bombs, taker.Darts, taker.HalfHearts, taker.GlovePower, taker.BombPower, taker.SwordPower, taker.ShieldPower) = (holder.Rupees, holder.Bombs, holder.Arrows, (int)Math.Round(holder.Power * 2), holder.Levels[0], holder.Levels[1], holder.Levels[2], holder.Levels[3]);
+            if (effect == 5 && taker.Figure is { } figure) (figure.HeartTicks, figure.HalfHearts) = (60, taker.HalfHearts);
+            else if (holder.Timer > 0) taker.Counter = (holder.LastItem, holder.Shown, holder.Timer);
+        }
+        RemoveItem(index);
+    }
+
     /// <summary>Removes the numbered dropped thing and queues its place for the server (original 0x4EE9E8, 0x547480).</summary>
     public void RemoveItem(int index)
     {
@@ -4759,6 +5637,68 @@ public sealed partial class OnlineWorld
 
     /// <summary>Lines of items put down, waiting to be sent with code 12.</summary>
     public Queue<string> Laid { get; } = new();
+
+    private static readonly int[] OfferOrder = { 0, 1, 2, 19, 3, 4, 5, 6, 16, 8, 12, 23, 7, 20, 21, 22, 9, 15, 17, 10, 13, 18, 14, 24 };
+
+    /// <summary>The item held up to be dropped, or -1.</summary>
+    public int Offered { get; private set; } = -1;
+
+    private static readonly Dictionary<int, (bool Sword, int Power)> Arms = new() { [13] = (true, 2), [14] = (true, 4), [18] = (true, 3), [15] = (false, 2), [17] = (false, 3) };
+
+    private bool Wears((bool Sword, int Power) arm) => (arm.Sword ? Self.SwordPower : Self.ShieldPower) == arm.Power && (arm.Sword ? Self.Sword : Self.Shield).StartsWith($"{(arm.Sword ? "sword" : "shield")}{arm.Power}.", StringComparison.OrdinalIgnoreCase);
+
+    private static bool Own(string picture, int power, bool sword) => picture.Length > 0 && (power == 1 && picture.StartsWith(sword ? "sword1." : "shield1.", StringComparison.OrdinalIgnoreCase) || power > (sword ? 4 : 3) || sword && power < 0 || !picture.StartsWith($"{(sword ? "sword" : "shield")}{power}.", StringComparison.OrdinalIgnoreCase));
+
+    private bool Spare(int item) => item == 9 ? Own(Self.Shield, Self.ShieldPower, false) : item == 10 ? Own(Self.Sword, Self.SwordPower, true) : Arms.TryGetValue(item, out (bool Sword, int Power) arm) ? Wears(arm) : item switch { 0 => Self.Rupees >= 1, 1 => Self.Rupees >= 5, 2 => Self.Rupees >= 30, 19 => Self.Rupees >= 100, 3 => Self.Bombs >= 5, 4 => Self.Arrows >= 5, 5 => Self.HalfHearts >= 3, 6 => Self.Glove == 2, 16 => Self.Glove == 3, 24 => Self.CanSpin, _ => false };
+
+    /// <summary>Holds up the next item the player can spare: rupees, bombs, darts or a heart (original 0x536610, 0x5371E0).</summary>
+    public bool Offer()
+    {
+        Offered = ItemCycle.NextKind(false, Spare, Offered >= 0 ? 9 : 0, Offered, OfferOrder);
+        if (Offered >= 0) Detonations.Enqueue("item2.wav");
+        return Offered >= 0;
+    }
+
+    /// <summary>Puts the offered item two or three tiles ahead and takes it from the player (original 0x535405).</summary>
+    public void DropOffered(int direction)
+    {
+        int item = Offered;
+        Offered = -1;
+        if (item < 0 || !Spare(item)) return;
+        (double aheadX, double aheadY) = (direction & 3) switch { 0 => (0.0, -3.0), 1 => (-2.0, 0.0), 2 => (0.0, 2.0), _ => (2.0, 0.0) };
+        if (item is 9 or 10 || Arms.ContainsKey(item))
+        {
+            bool armed = Arms.TryGetValue(item, out (bool Sword, int Power) arm);
+            if (!armed) arm = (item == 10, 0);
+            if (!armed && arm.Sword) (Self.SwordPower, Self.Sword) = (0, "");
+            else if (!armed) (Self.ShieldPower, Self.Shield) = (0, "");
+            else if (arm.Sword) (Self.SwordPower, Self.Sword) = (arm.Power - 1, $"sword{arm.Power - 1}.png");
+            else (Self.ShieldPower, Self.Shield) = (arm.Power - 1, $"shield{arm.Power - 1}.png");
+            int property = arm.Sword ? 8 : 9;
+            Rearmed.Enqueue((property, PlayerPropertyWriter.Write(property, new PlayerWireState { SwordPower = Self.SwordPower, SwordImage = Self.Sword, ShieldPower = Self.ShieldPower, ShieldImage = Self.Shield })));
+            Detonations.Enqueue("item.wav");
+            return;
+        }
+        LayItem(item, Self.X + 0.5 + aheadX, Self.Y + 1.0 + aheadY);
+        Self.Rupees -= item switch { 0 => 1, 1 => 5, 2 => 30, 19 => 100, _ => 0 };
+        if (item == 3) Self.Bombs -= 5;
+        if (item == 4) Self.Arrows -= 5;
+        if (item is 6 or 16) Self.Glove = item == 6 ? 1 : 2;
+        if (item == 5) Self.HalfHearts -= 2;
+        if (item == 24)
+        {
+            Self.CanSpin = false;
+            ReportStatus((Self.Status & 1) != 0);
+            Detonations.Enqueue("item.wav");
+            return;
+        }
+        int told = item switch { 3 => 5, 4 => 4, 5 => 2, 6 or 16 => 6, _ => 3 };
+        Rearmed.Enqueue((told, PlayerPropertyWriter.Write(told, new PlayerWireState { Rupees = Self.Rupees, Arrows = Self.Arrows, Bombs = Self.Bombs, Health = Self.HalfHearts / 2.0, Glove = Self.Glove })));
+        Detonations.Enqueue("item.wav");
+    }
+
+    /// <summary>Puts the offered item away.</summary>
+    public void Withdraw() => Offered = -1;
 
     /// <summary>Puts a layable item in the level and queues its place and number for the server (original 0x57F440, 0x547254).</summary>
     public void LayItem(int item, double x, double y)
@@ -4797,11 +5737,13 @@ public sealed partial class OnlineWorld
     public bool HasFlag(string flag) => _flags.Contains(flag);
 
     /// <summary>Lays a changed rectangle from code 7 into the board, leaving out what falls outside it.</summary>
-    private void Patch(int left, int top, ushort[][] rows)
+    private void Patch(int left, int top, ushort[][] rows) => Patch(Tiles, left, top, rows);
+
+    private static void Patch(ushort[] tiles, int left, int top, ushort[][] rows)
     {
         for (int row = 0; row < rows.Length; row++)
             for (int column = 0; column < rows[row].Length; column++)
-                if (left + column is >= 0 and < Board.Size && top + row is >= 0 and < Board.Size) Tiles[(top + row) * Board.Size + left + column] = rows[row][column];
+                if (left + column is >= 0 and < Board.Size && top + row is >= 0 and < Board.Size) tiles[(top + row) * Board.Size + left + column] = rows[row][column];
     }
 
     /// <summary>An action from code 48, past the sender's number: "clientside" tells the held weapon the value names, any other is raised at the place (original 0x54DD5C).</summary>
@@ -4851,17 +5793,17 @@ public sealed partial class OnlineWorld
     /// <summary>Gives the names of the keys bound to the game actions.</summary>
     public Func<int, string> KeyNames { get; set; } = _ => "";
 
-    private void OtherShot(byte[] body)
+    private void OtherShot(byte[] body, int owner)
     {
         (double dx, double dy) = ArrowLaunch.Rates(body[2] - 32 & 3, 1);
-        Shots.Add(new ShotThing { X = (body[0] - 32) / 2.0, Y = (body[1] - 32) / 2.0, Kind = body[3] - 32, Mode = body[4] - 33, Dx = dx, Dy = dy, Bounce = -1, Origin = NoKilling ? 1 : 0 });
+        Shots.Add(new ShotThing { X = (body[0] - 32) / 2.0, Y = (body[1] - 32) / 2.0, Kind = body[3] - 32, Mode = body[4] - 33, Dx = dx, Dy = dy, Bounce = -1, Origin = NoKilling ? 1 : 0, Owner = owner });
         Detonations.Enqueue("arrow.wav");
     }
 
     /// <summary>A thrown thing at the point: the object there runs "waspelt" and stops it (original 0x577A14).</summary>
     public bool Pelt(double x, double y, int kind)
     {
-        OnlineNpc? struck = Npcs.Values.FirstOrDefault(npc => npc.Host.Active && Covers(npc, x, y));
+        OnlineNpc? struck = Here.FirstOrDefault(npc => npc.Host.Active && Covers(npc, x, y));
         if (struck is not null) struck.Host.PeltedBy = kind switch { 261 => "bush", 267 => "sign", 265 => "vase", 263 => "stone", 239 => "blackstone", _ => "" };
         struck?.Host.Raise("waspelt");
         return struck is not null;
@@ -4880,19 +5822,22 @@ public sealed partial class OnlineWorld
         Actor? struck = Baddies.Values.FirstOrDefault(baddy => baddy.CanBeAffected && !(blast && baddy.Kind is 8 or 9) && Math.Abs(baddy.CenterX - x) <= 1 && baddy.CenterY - 2 <= y && baddy.CenterY + 1 >= y);
         if (struck is null) return false;
         double across = direction == 1 ? 1 : direction == 3 ? -1 : 0, down = direction == 0 ? 1 : direction == 2 ? -1 : 0;
-        BaddyHits hits = new() { Online = !_offline, IsLevelLeader = Leading };
+        BaddyHits hits = new() { Online = !_offline, IsLevelLeader = Leading, Heard = _offline ? Detonations.Enqueue : null };
         new ActorCombat(hits).Damage(struck, null!, true, false, amount, across, down, x, y);
         hits.SendHit(struck.Id, amount, across, down);
         foreach (string message in hits.Messages) FlagReports.Enqueue((16, message));
         return true;
     }
 
-    private void PutBomb(int kind, double x, double y) => BombDrop.Make(x, y, kind, 60, true, InWater, (_, _) => Splashes++, (_, _, _) => BombSounds++, Bombs.Add, true,
-        (sentKind, count) => BombsToSend.Enqueue($"{(char)(32 + (int)(x * 2))}{(char)(32 + (int)(y * 2))}{(char)(32 + sentKind)}{(char)(32 + count)}"));
+    private void PutBomb(int kind, double x, double y, bool weapon = false) => BombDrop.Make(x, y, kind, 60, true, InWater, (_, _) => Splashes++, (_, _, _) => BombSounds++, Bombs.Add, true,
+        (sentKind, count) => BombsToSend.Enqueue($"{(char)(32 + (int)Math.Round(x * 2 + 0.0001))}{(char)(32 + (int)Math.Round(y * 2 + 0.0001))}{(char)(32 + sentKind + (weapon ? 8 : 0))}{(char)(32 + count)}"));
+
+    private OnlineNpc? _arming;
 
     private void Compile(OnlineNpc npc, bool created = false, bool bindOnly = false)
     {
-        npc.Host.PutBomb = PutBomb;
+        if (npc == _arming && !bindOnly) (npc.X, npc.Y, npc.Column, npc.Row) = (Self.X + 1.5 - Extent(npc).Width / 2 / 16.0, Self.Y + 2.0 - Extent(npc).Height / 2 / 16.0, Corner.Column, Corner.Row);
+        npc.Host.PutBomb = (kind, x, y) => PutBomb(kind, x, y, Weapons.Exists(weapon => weapon.Thing == npc));
         npc.Host.TileAt = at => HasBoard ? Tiles[at] : 0;
         npc.Host.PutTile = (at, tile) => { if (HasBoard) Tiles[at] = (ushort)tile; };
         npc.Host.Attribute = at => Self.Attributes[at] ?? "";
@@ -4904,13 +5849,23 @@ public sealed partial class OnlineWorld
         npc.Host.Worn = code => code == '6' ? CarriedThing is { } hauled ? WireValues.FileName(hauled.Host.Picture.Length > 0 ? hauled.Host.Picture : hauled.Image) : "" : code == 'f' ? WireValues.FileName(npc.Host.Picture.Length > 0 ? npc.Host.Picture : npc.Image) : code is >= 'A' and <= 'E' ? (Self.Colors ?? PlayerPalette.Plain)[code - 'A'] is var shade && shade >= 0 && shade < CharacterExport.ColorNames.Length ? CharacterExport.ColorNames[shade] : "" : code == 'm' ? Self.Gani : code == '1' ? Self.Sword : code == '2' ? Self.Shield : code == '3' ? Self.Head : Self.Body;
         npc.Host.HitComputer = HitBaddy;
         npc.Host.PictureSize = name => Sizes(name);
+        npc.Host.BodySize = () => npc.Host.Shape.Width > 0 && npc.Host.Shape.Height > 0 ? (npc.Host.Shape.Width, npc.Host.Shape.Height) : Extent(npc);
         npc.Host.Arrows = () => Shots;
-        npc.Host.TakeItem = Take;
+        npc.Host.TakeItem = index => Take(index, npc.Host);
         npc.Host.GroundHeights = GroundHeights;
-        npc.Host.ThrowCarry = () => Throwing = true;
+        npc.Host.ThrowCarry = () =>
+        {
+            if (SpecialWorld || !npc.Host.Npc.IsCharacter || npc.Host.Figure is not { Carried: >= 0 } figure) return;
+            if (NumberedAnimations.Sprite(figure.Gani.Split(',')[0].Trim(), figure.Step) is >= 24 and <= 32) { Thrown.Enqueue((figure, 1, Array.FindIndex(BombLooks, look => look.First == figure.Carried || look.Second == figure.Carried) + 1)); figure.Gani = "idle"; }
+        };
         npc.Host.PlayerStep = () => PlayerFrame;
         npc.Host.Follows = () => Followers.Contains(npc);
-        npc.Host.Follow = () => { if (!Followers.Contains(npc)) Followers.Add(npc); };
+        npc.Host.Unfollow = () => Followers.Remove(npc);
+        npc.Host.ServerDecides = () => !_offline && ServerMode;
+        npc.Host.TimeoutState = () => (!_offline, ServerMode, Leading, Npcs.Values.Contains(npc), Others.Values.Any(other => other.Level == LevelName));
+        npc.Host.AwaitingLevel = () => _warping is not null || _mapArrival is not null;
+        npc.Host.ClearWeaponImages = () => { if (DefaultMovement) foreach (OnlineWeapon weapon in Weapons) weapon.Thing.Host.ClearImages(); };
+        npc.Host.Follow = () => { if (_offline && !Followers.Contains(npc)) { ScriptCommands.DontBlock(npc.Host.Npc); Followers.Add(npc); } };
         npc.Host.SetZ = (x, y, width, height, first, second, third, fourth) => RaiseTerrain((int)Math.Round(x - Corner.Column * Board.Size), (int)Math.Round(y - Corner.Row * Board.Size), (int)Math.Round(width), (int)Math.Round(height), first, second, third, fourth);
         npc.Host.ShootBall = () =>
         {
@@ -4942,7 +5897,7 @@ public sealed partial class OnlineWorld
         npc.Host.FlameAt = number =>
         {
             if (number < 0 || number >= Flames.Count) return null;
-            (double x, double y, _, int left, _, _) = Flames[number];
+            (double x, double y, _, int left, _, _, _, _) = Flames[number];
             return (x, y, left / 20.0);
         };
         npc.Host.FlameWay = number => number >= 0 && number < Flames.Count && Flames[number].Piece is >= 0 and < 9 and var piece ? PieceWays[piece] : 0;
@@ -4950,7 +5905,10 @@ public sealed partial class OnlineWorld
         npc.Host.LyingAt = (bombs, number) => number < 0 || number >= (bombs ? Bombs.Count : Items.Count) ? null
             : bombs ? (Bombs[number].X, Bombs[number].Y, Bombs[number].Power, Bombs[number].Timer / 20.0) : (Items[number].X, Items[number].Y, Math.Max(0, Array.IndexOf(DroppedItems.EffectOfKind, Items[number].Kind)), Items[number].Timer / 20.0);
         npc.Host.SignAt = number => number >= 0 && number < Signs.Count ? (Signs[number].X, Signs[number].Y) : default;
-        npc.Host.OnAMap = () => OnBigMap;
+        npc.Host.OnAMap = () => OnBigMap || OnTerrainMap;
+        npc.Host.LevelOnMap = () => OnMap(LevelName) >= 0;
+        npc.Host.SpecialWorld = () => SpecialWorld;
+        npc.Host.CommandMask = () => Ghost ? 8 : 0;
         npc.Host.MapPlace = level => OnMap(level) is >= 0 and var found ? (found % MapWidth, found / MapWidth) : (-1, -1);
         npc.Host.Reads = () => Reading;
         npc.Host.VirtualKey = VirtualDown.Contains;
@@ -4967,6 +5925,7 @@ public sealed partial class OnlineWorld
         npc.Host.Spins = () => Self.CanSpin;
         npc.Host.FreezeTicks = () => Frozen;
         npc.Host.Peaceful = () => NoKilling;
+        npc.Host.Sparring = () => Sparring;
         (npc.Host.WaterLevel, npc.Host.Flood) = (() => WaterHeight, value => WaterHeight = value);
         npc.Host.WaterAt = (x, y) => InWater(x - Corner.Column * Board.Size, y - Corner.Row * Board.Size);
         npc.Host.ComputerUnder = (x, y) => Baddies.Values.ToList().FindIndex(baddy => baddy.CanBeAffected && Math.Abs(x - baddy.CenterX) <= 1 && Math.Abs(y - baddy.CenterY) <= 1);
@@ -4995,16 +5954,14 @@ public sealed partial class OnlineWorld
         {
             bool upright = direction is 0 or 2;
             double x = npc.X - (upright ? 0.3125 : 0.9375), y = npc.Y - (upright ? 0.9375 : 0.3125);
-            if (npc.Host.Figure is null && !Weapons.Exists(weapon => weapon.Thing == npc))
-            {
-                double width = Extent(npc).Width / 16.0, height = Extent(npc).Height / 16.0;
-                x += direction == 1 ? 0 : direction == 3 ? width : width / 2;
-                y += direction == 0 ? 0 : direction == 2 ? height : height / 2;
-            }
+            bool held = npc.Host.Figure is not null || Weapons.Exists(weapon => weapon.Thing == npc);
+            double width = held ? 3 : Extent(npc).Width / 16.0, height = held ? 3 : Extent(npc).Height / 16.0;
+            x += direction == 1 ? 0 : direction == 3 ? width : width / 2;
+            y += direction == 0 ? 0 : direction == 2 ? height : height / 2;
             (double dx, double dy) = ArrowLaunch.Rates(direction, 1);
             Shots.Add(new ShotThing { Kind = 0x6B + direction, X = x, Y = y, Dx = dx, Dy = dy, Mode = mode, Bounce = -1, Origin = Weapons.Exists(weapon => weapon.Thing == npc) ? 1 : 0 });
-            if (!_offline && Weapons.Exists(weapon => weapon.Thing == npc))
-                FlagReports.Enqueue((9, new string(new[] { (char)(32 + (int)Math.Round(x * 2)), (char)(32 + (int)Math.Round(y * 2)), (char)(32 + direction + 8), (char)(32 + 0x6B + direction), (char)(33 + mode) })));
+            if (!_offline && (Weapons.Exists(weapon => weapon.Thing == npc) || !ServerMode))
+                FlagReports.Enqueue((9, new string(new[] { (char)(32 + (int)Math.Round(x * 2)), (char)(32 + (int)Math.Round(y * 2)), (char)(32 + direction + (Weapons.Exists(weapon => weapon.Thing == npc) ? 8 : 0)), (char)(32 + 0x6B + direction), (char)(33 + mode) })));
         };
         npc.Host.Loudness = (left, right) => MusicVolume = (Math.Clamp(left, 0, 1), Math.Clamp(right, 0, 1));
         List<OnlinePlayer> Present() => Others.Values.Where(other => !other.Unlisted && (other.Level.Length == 0 || other.Level == LevelName)).ToList();
@@ -5029,6 +5986,7 @@ public sealed partial class OnlineWorld
         npc.Host.Online = () => !_offline;
         npc.Host.Leads = () => _offline || Leading;
         npc.Host.Knock = () => Knock;
+        npc.Host.Hurting = () => _hurt > 0;
         npc.Host.KnockPower = () => HurtPower;
         npc.Host.Sword = () => Math.Min(SelectedSword, Weapons.Count - 1);
         npc.Host.Pick = AssignWeapon;
@@ -5043,6 +6001,7 @@ public sealed partial class OnlineWorld
         npc.Host.Stable = () => Horses;
         npc.Host.HorseUnder = HorseAt;
         npc.Host.OnHorse = () => Mounted is not null;
+        npc.Host.RiddenHorse = () => Mounted ?? "";
         npc.Host.HorseTaken = TakeMount;
         npc.Host.HorseGiven = at =>
         {
@@ -5065,7 +6024,8 @@ public sealed partial class OnlineWorld
         npc.Host.ThingSize = at => at < 0 ? Extent(npc) : Numbered(at) is { } measured ? Extent(measured) : null;
         OnlineNpc? Numbered(int number) => ObjectRefs.FromRelative(npc, number, Npcs.Values.ToList());
         npc.Host.HostAt = at => Numbered(at)?.Host;
-        npc.Host.ThingAt = at => Numbered(at) is { } thing ? (thing.X, thing.Y) : null;
+        npc.Host.ThingAt = at => Numbered(at) is { } thing ? (thing.X + (thing.Column ?? Corner.Column) * Board.Size, thing.Y + (thing.Row ?? Corner.Row) * Board.Size) : null;
+        npc.Host.CornerOffset = () => ((npc.Column ?? Corner.Column) * Board.Size, (npc.Row ?? Corner.Row) * Board.Size);
         npc.Host.PictureOf = at => Numbered(at) is { } shown ? WireValues.FileName(shown.Host.Picture.Length > 0 ? shown.Host.Picture : shown.Image) : "";
         npc.Host.ThingUnder = (x, y) => ObjectRefs.RelativeNumber(npc, Npcs.Values.FirstOrDefault(thing => Covers(thing, x - Corner.Column * Board.Size, y - Corner.Row * Board.Size)), Npcs.Values.ToList());
         npc.Host.Recolour = (part, colour) =>
@@ -5084,7 +6044,7 @@ public sealed partial class OnlineWorld
             if (!Weapons.Exists(weapon => weapon.Thing == npc) && Math.Abs(Self.X + 1.5 - x) < 2 && Math.Abs(Self.Y + 2.0 - y) < 2) Hurt(strength, Self.X + 1.5 - x, Self.Y + 2.0 - y);
             for (int at = Baddies.Count - 1; at >= 0; at--)
                 if (Baddies.Values.ElementAt(at) is var baddy && Math.Abs(baddy.X - x) < 2 && Math.Abs(baddy.Y - y) < 2) HitBaddy(at, (int)Math.Floor(strength * 2), x, y);
-            foreach (OnlineNpc struck in Npcs.Values.Where(other => other.Host.Active && Covers(other, x, y)).ToList())
+            foreach (OnlineNpc struck in Here.Where(other => other.Host.Active && Covers(other, x, y)).ToList())
                 if (Sent(struck.Host, x, y)) struck.Host.Raise("washitnpc");
             if (_offline) return;
             char Half(double value) => (char)(byte)((int)Math.Floor(value * 2) + 32);
@@ -5138,7 +6098,11 @@ public sealed partial class OnlineWorld
         {
             (double width, double height) = (Extent(npc).Width / 16.0, Extent(npc).Height / 16.0);
             double x = npc.X + width / 2, y = npc.Y + height / 2, reach = 10 + Math.Sqrt(width * width + height * height) / 2;
-            if (wanted >= 0 && wanted < DroppedItems.EffectOfKind.Length) Take(Items.FindIndex(item => item.Kind == DroppedItems.EffectOfKind[wanted] && Math.Sqrt((item.X - x) * (item.X - x) + (item.Y - y) * (item.Y - y)) <= reach));
+            if (HasBoard && wanted >= 0 && wanted < DroppedItems.EffectOfKind.Length && Items.FindIndex(item => item.Kind == DroppedItems.EffectOfKind[wanted] && Math.Sqrt((item.X - x) * (item.X - x) + (item.Y - y) * (item.Y - y)) <= reach) is >= 0 and var found)
+            {
+                if (SpecialWorld) RemoveItem(found);
+                else Take(found, npc.Host);
+            }
         };
         npc.Host.TileRemoval = prefix => TileDefinitions.RemoveAll(entry => prefix.Length == 0 || entry.Pattern.StartsWith(prefix, StringComparison.Ordinal));
         npc.Host.TileOverlay = added => TilesetRegistry.Add(TileDefinitions, added);
@@ -5154,6 +6118,7 @@ public sealed partial class OnlineWorld
         npc.Host.Look = place => Focus = place;
         npc.Host.Peace = () => NoKilling = true;
         npc.Host.Mouse = () => Pointer;
+        npc.Host.PlaceMouse = (x, y) => MouseMoved?.Invoke(x, y);
         npc.Host.WheelDelta = () => _wheel;
         npc.Host.IsWeapon = () => Weapons.Exists(weapon => weapon.Thing == npc);
         npc.Host.Swimming = () => Swimming;
@@ -5189,16 +6154,22 @@ public sealed partial class OnlineWorld
         };
         npc.Host.Solid = (x, y) => Blocked(x, y);
         npc.Host.KeyDown = key => !npc.Host.PausedNow() && KeysDown[key];
+        npc.Host.MapChosen = SetMiniMap;
+        npc.Host.PaletteChosen = name => BackPalette = name;
+        npc.Host.MapOpened = () => MapOpen;
+        npc.Host.Downloaded = () => _largeName.Length > 0 ? (int)_large.Length : 0;
         npc.Host.HasWeapon = name => Weapons.Exists(weapon => weapon.Name == name);
         npc.Host.Harm = hearts => Hurt(hearts, Self.X + 1.5 - (npc.X + npc.ClipWidth / 32.0), Self.Y + 2.0 - (npc.Y + npc.ClipHeight / 32.0));
         npc.Host.Blast = (kind, reach, x, y) =>
         {
             Detonations.Enqueue(kind == 3 ? "thunder.wav" : "bomb.wav");
             Explode(reach, x, y, Math.Clamp(kind, 1, 3));
+            if (!_offline && (ServerMode || Others.Values.Any(other => other.Level == LevelName))) FlagReports.Enqueue((0x1B, new string(new[] { (char)(32 + reach), (char)(32 + (int)Math.Round(x * 2)), (char)(32 + (int)Math.Round(y * 2)), (char)(32 + kind + (npc.Host.IsWeapon() ? 8 : 0)) })));
         };
         npc.Host.Turn = direction => Turned = direction;
         npc.Host.Movement = on => DefaultMovement = on;
         npc.Host.Stats = Self;
+        npc.Host.GaniFrames = name => AnimationFrames?.Invoke(name);
         npc.Host.Changed = id =>
         {
             if (id == 2) Wounded = true;
@@ -5215,8 +6186,17 @@ public sealed partial class OnlineWorld
         npc.Host.Flags = _flags;
         (npc.Host.X, npc.Host.Y) = ((() => npc.X, value => npc.X = value), (() => npc.Y, value => npc.Y = value));
         npc.Host.Player = () => (Self.X, Self.Y);
+        npc.Host.Frames = () => Frames;
+        npc.Host.Unpause = () => PauseShown = false;
+        npc.Host.Dying = () => { foreach (OnlineNpc thing in Npcs.Values.Concat(Weapons.Select(weapon => weapon.Thing)).ToList()) thing.Host.Raise("playerdies"); };
+        npc.Host.PlacePlayer = (x, y) =>
+        {
+            (Self.X, Self.Y) = (double.IsNaN(x) ? Self.X : x - Corner.Column * Board.Size, double.IsNaN(y) ? Self.Y : y - Corner.Row * Board.Size);
+            QuietlyPlaced |= !Weapons.Exists(weapon => weapon.Thing == npc);
+        };
         npc.Host.HidePlayer = ticks => Unseen = ticks;
         npc.Host.PlaySound = Detonations.Enqueue;
+        npc.Host.PlaySoundAt = (sound, x, y) => Heard.Enqueue((sound, x, y));
         npc.Host.Sustain = (start, name) => Loops.Enqueue((start, name));
         npc.Host.Pausing = allowed => _pauseDisabled = !allowed;
         npc.Host.MapAllowing = allowed => Features = allowed ? Features | 1 : Features & ~1;
@@ -5232,11 +6212,15 @@ public sealed partial class OnlineWorld
         npc.Host.RemoveBomb = at => { if (at >= 0 && at < Bombs.Count) Bombs.RemoveAt(at); };
         npc.Host.ExplodeBomb = at => { if (at >= 0 && at < Bombs.Count) SetOff(Bombs[at]); };
         if (bindOnly) return;
+        if (npc == _arming) npc.Host.Facing = Self.Direction is >= 0 and <= 3 ? Self.Direction : 2;
+        if (npc == _arming && npc.Host.KeptHeight is not null) npc.Host.KeptHeight = GuardedCalls.StandingHeight(null, Self.KeptHeight is not null, false, Self.KeptHeight ?? 0, () => Height(Self.X + Corner.Column * Board.Size, Self.Y + Corner.Row * Board.Size));
         try
         {
             if (!npc.Host.Compile(npc.Script)) return;
+            if ((npc.Host.UsedEvents & 1 << 15) != 0) npc.Host.PeltedBy = "";
             if (created) npc.Host.Raise("created");
             npc.Host.Raise("playerenters");
+            if (!_offline && Zone(npc)) (Self.RatingTicks, Respawn) = (60, (LevelName, Self.X, Self.Y, Self.Direction));
         }
         catch (Exception error) when (error is ArgumentException or IndexOutOfRangeException or InvalidOperationException or FormatException) { }
     }
@@ -5253,11 +6237,11 @@ public sealed partial class OnlineWorld
     public bool Swing(int direction, double x, double y)
     {
         double px = x + 1.5, py = y + 2.0;
-        return FacingProbe.Strike(direction, px, py, (sx, sy) => Npcs.Values.FirstOrDefault(npc => npc.Host.Active && Covers(npc, sx, sy)) is { } hit && Sent(hit.Host, px, py) && hit.Host.Raise("washit"), () => { });
+        return FacingProbe.Strike(direction, px, py, (sx, sy) => Here.FirstOrDefault(npc => npc.Host.Active && Covers(npc, sx, sy)) is { } hit && Sent(hit.Host, px, py) && hit.Host.Raise("washit"), () => { });
     }
 
     /// <summary>Whether a shown, blocking thing has a solid pixel at the point (the image case of original 0x55B904).</summary>
-    public bool NpcBlocks(double x, double y, Func<string, (int Width, int Height)?> size, Func<string, int, int, bool> opaque) => Npcs.Values.Any(npc => !npc.Host.Npc.NotBlocking && Solid(npc, x, y, size, opaque));
+    public bool NpcBlocks(double x, double y, Func<string, (int Width, int Height)?> size, Func<string, int, int, bool> opaque) => Here.Any(npc => !npc.Host.Npc.NotBlocking && Solid(npc, x, y, size, opaque));
 
     /// <summary>The two spots ahead of a walking player, from the player's corner, facing up, left, down and right.</summary>
     public static readonly (double X, double Y)[][] TouchSpots =
@@ -5268,7 +6252,8 @@ public sealed partial class OnlineWorld
     /// <summary>Runs "playertouchsme" in each thing at the two spots ahead of the walking player and "playertouchsother" in the rest (original 0x53389C and 0x5337BC).</summary>
     public void Touch(int direction, Func<string, (int Width, int Height)?> size, Func<string, int, int, bool> opaque)
     {
-        foreach (OnlineNpc touched in Npcs.Values.Where(npc => TouchSpots[direction & 3].Any(spot => Solid(npc, Self.X + spot.X, Self.Y + spot.Y, size, opaque))).ToList())
+        if (Ghost) return;
+        foreach (OnlineNpc touched in Here.Where(npc => TouchSpots[direction & 3].Any(spot => Solid(npc, Self.X + spot.X, Self.Y + spot.Y, size, opaque))).ToList())
         {
             touched.Host.Raise("playertouchsme");
             foreach (OnlineNpc other in Weapons.Select(weapon => weapon.Thing).Concat(Npcs.Values.Where(npc => npc != touched)).ToList()) other.Host.Raise("playertouchsother");
@@ -5294,7 +6279,11 @@ public sealed partial class OnlineWorld
 
     private static int Cell(OnlineNpc npc, int column, int row) => column >= 0 && column < npc.Host.Shape.Width / 16 && row >= 0 && row < npc.Host.Shape.Height / 16 ? (int)Math.Floor(npc.Host.Shape.Cells[npc.Host.Shape.Width / 16 * row + column]) : 0;
 
-    private (int Width, int Height) Extent(OnlineNpc npc) => npc.ClipWidth > 0 && npc.ClipHeight > 0 ? (npc.ClipWidth, npc.ClipHeight) : Sizes(npc.Host.Picture.Length > 0 ? npc.Host.Picture : npc.Image) ?? (16, 16);
+    /// <summary>The text drawn over an object when no value popup shows: its timer while showtimer is on, else a non-character's message with feature 0x80 (original 0x55E302 to 0x55E3D5).</summary>
+    public string OverheadOf(OnlineNpc npc) => npc.Host.Counter is { Ticks: > 0 } ? "" : npc.Host.ShowsTimer ? npc.Host.Overhead : !npc.Host.Npc.IsCharacter && (Features & 0x80) != 0 ? npc.Host.Overhead : "";
+
+    /// <summary>An object's size in pixels: its clip when set, else its picture's.</summary>
+    public (int Width, int Height) Extent(OnlineNpc npc) => npc.ClipWidth > 0 && npc.ClipHeight > 0 ? (npc.ClipWidth, npc.ClipHeight) : Sizes(npc.Host.Picture.Length > 0 ? npc.Host.Picture : npc.Image) ?? (16, 16);
 
     private bool Covers(OnlineNpc npc, double x, double y) => Shaped(npc, x, y, 2) ?? x >= npc.X && x < npc.X + Extent(npc).Width / 16.0 && y >= npc.Y && y < npc.Y + Extent(npc).Height / 16.0;
 }
